@@ -4,7 +4,7 @@
 **Дата публикации:** 11 декабря 2026 г.  
 **Документ:** Основная статья релиза Whisper-Large-v3 Cuckoo (схема сжатия, полные тесты распознавания речи на 22 052 записях, память и скорость на GPU и CPU)  
 **Спецификация формата:** [SPH_V30_WHISPER_SPEC.md](../docs/SPH_V30_WHISPER_SPEC.md) · **English Version:** [ARTICLE_EN.md](ARTICLE_EN.md)  
-**Репозитории:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)  
+**Репозитории и DOI:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) · [Zenodo DOI: 10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
 **Теоретическая база (ТНР):** *Теория Наблюдаемого Различения* ([Том I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) · [Том II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
 **Патентные заявки РФ (ФИПС):** № 2026137954, № 2026137952, № 2026138012, № 2026138010, № 2026138007.
 

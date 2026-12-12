@@ -4,7 +4,7 @@
 **Release Date:** December 11, 2026  
 **Document:** Main Whisper-Large-v3 Cuckoo release article (compression design, full 22,052-clip ASR benchmarks, memory and speed across GPU and CPU)  
 **Format Specification:** [SPH_V30_WHISPER_SPEC.md](../docs/SPH_V30_WHISPER_SPEC.md) · **Русская версия:** [ARTICLE_RU.md](ARTICLE_RU.md)  
-**Repositories:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)  
+**Repositories & DOI:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) · [Zenodo DOI: 10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
 **Theoretical Foundation (DOT):** *Distinction Observable Theory* ([Part I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
 **Patent Applications (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007.
 
