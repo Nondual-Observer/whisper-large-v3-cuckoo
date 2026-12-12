@@ -208,7 +208,7 @@ class CuckooWhisperCudaCPP:
             msg = err_buf.value.decode("utf-8", errors="replace")
             raise RuntimeError(f"Cuckoo CUDA transcription failed: {msg}")
         try:
-            raw = ctypes.cast(json_ptr, ctypes.c_char_p).value.decode("utf-8")
+            raw = ctypes.cast(json_ptr, ctypes.c_char_p).value.decode("utf-8", errors="replace")
             return json.loads(raw)
         finally:
             self._lib.cuckoo_cuda_free_str(json_ptr)

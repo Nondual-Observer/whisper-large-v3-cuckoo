@@ -253,6 +253,75 @@ struct WhisperTiktoken {
         return p;
     }
 
+    static std::string sanitize_utf8(const std::string &raw) {
+        std::string out;
+        out.reserve(raw.size());
+        const size_t n = raw.size();
+        size_t i = 0;
+        auto is_cont = [](unsigned char b) { return (b & 0xC0u) == 0x80u; };
+        while (i < n) {
+            unsigned char c0 = static_cast<unsigned char>(raw[i]);
+            if (c0 == 0x00u) {
+                out.append("\xEF\xBF\xBD", 3);
+                ++i;
+            } else if (c0 < 0x80u) {
+                out.push_back(char(c0));
+                ++i;
+            } else if (c0 >= 0xC2u && c0 <= 0xDFu) {
+                if (i + 1 < n && is_cont(static_cast<unsigned char>(raw[i + 1]))) {
+                    out.append(raw, i, 2);
+                    i += 2;
+                } else {
+                    out.append("\xEF\xBF\xBD", 3);
+                    ++i;
+                }
+            } else if (c0 >= 0xE0u && c0 <= 0xEFu) {
+                if (i + 2 < n) {
+                    unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
+                    unsigned char c2 = static_cast<unsigned char>(raw[i + 2]);
+                    bool ok1 = (c0 == 0xE0u) ? (c1 >= 0xA0u && c1 <= 0xBFu)
+                             : (c0 == 0xEDu) ? (c1 >= 0x80u && c1 <= 0x9Fu)
+                                             : is_cont(c1);
+                    if (ok1 && is_cont(c2)) {
+                        out.append(raw, i, 3);
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.append("\xEF\xBF\xBD", 3);
+                if (i + 1 < n) {
+                    unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
+                    bool ok1 = (c0 == 0xE0u) ? (c1 >= 0xA0u && c1 <= 0xBFu)
+                             : (c0 == 0xEDu) ? (c1 >= 0x80u && c1 <= 0x9Fu)
+                                             : is_cont(c1);
+                    i += ok1 ? 2 : 1;
+                } else {
+                    ++i;
+                }
+            } else if (c0 >= 0xF0u && c0 <= 0xF4u) {
+                if (i + 3 < n) {
+                    unsigned char c1 = static_cast<unsigned char>(raw[i + 1]);
+                    unsigned char c2 = static_cast<unsigned char>(raw[i + 2]);
+                    unsigned char c3 = static_cast<unsigned char>(raw[i + 3]);
+                    bool ok1 = (c0 == 0xF0u) ? (c1 >= 0x90u && c1 <= 0xBFu)
+                             : (c0 == 0xF4u) ? (c1 >= 0x80u && c1 <= 0x8Fu)
+                                             : is_cont(c1);
+                    if (ok1 && is_cont(c2) && is_cont(c3)) {
+                        out.append(raw, i, 4);
+                        i += 4;
+                        continue;
+                    }
+                }
+                out.append("\xEF\xBF\xBD", 3);
+                ++i;
+            } else {
+                out.append("\xEF\xBF\xBD", 3);
+                ++i;
+            }
+        }
+        return out;
+    }
+
     std::string decode_tokens(const std::vector<int> &ids) const {
         std::string s;
         for (int tid : ids) {
@@ -260,7 +329,7 @@ struct WhisperTiktoken {
                 s += id_to_bytes[size_t(tid)];
             }
         }
-        return s;
+        return sanitize_utf8(s);
     }
 };
 
@@ -315,7 +384,8 @@ inline std::string format_srt(const std::vector<WhisperSegment> &segments) {
     return oss.str();
 }
 
-inline std::string json_escape(const std::string &in) {
+inline std::string json_escape(const std::string &raw_in) {
+    const std::string in = WhisperTiktoken::sanitize_utf8(raw_in);
     std::string out;
     out.reserve(in.size() + 8);
     for (unsigned char c : in) {

@@ -280,8 +280,23 @@ static int run_unit_tests() {
             return 1;
         }
     }
+    {
+        // 8. Byte-level BPE incomplete UTF-8 & embedded-NUL JSON safety check
+        std::string dirty("ok ", 3);
+        dirty.push_back(char(0xE2)); // truncated 3-byte UTF-8 sequence (like split right single quote)
+        dirty.push_back(char(0x80));
+        dirty.push_back('!');
+        dirty.push_back('\0');
+        dirty += "Русский";
+        std::string clean = cuckoo_whisper::WhisperTiktoken::sanitize_utf8(dirty);
+        std::string expected = std::string("ok \xEF\xBF\xBD!\xEF\xBF\xBDРусский");
+        if (clean != expected) {
+            std::fprintf(stderr, "FAIL sanitize_utf8 check len=%zu exp=%zu\n", clean.size(), expected.size());
+            return 1;
+        }
+    }
 
-    std::printf("[PASS] Whisper CPU SIMD (%s): FWHT64=%g | GELU=%g | Q8_0=%g | Q4_LUT16=%g | FP16_MHA=%g | PI0+STFT+NAN_OK\n",
+    std::printf("[PASS] Whisper CPU SIMD (%s): FWHT64=%g | GELU=%g | Q8_0=%g | Q4_LUT16=%g | FP16_MHA=%g | PI0+STFT+NAN+UTF8_OK\n",
                 cuckoo::simd_backend_name(), max_err, max_gelu_err, max_y8_diff, max_y4_diff, max_mha_diff);
     return 0;
 }

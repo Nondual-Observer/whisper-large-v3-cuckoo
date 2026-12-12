@@ -104,28 +104,48 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
         # Clean concise stdout access line without leaking auth headers
         print(f"[HTTP] {self.address_string()} {format % args}", flush=True)
 
-    def _send_bytes(self, status: int, data: bytes, content_type: str) -> None:
+    def _send_bytes(self, status: int, data: bytes, content_type: str, *, close_conn: bool = False) -> None:
+        if close_conn:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if close_conn:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
+        self.wfile.flush()
 
-    def _send_json(self, status: int, obj: Any) -> None:
-        self._send_bytes(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+    def _send_json(self, status: int, obj: Any, *, close_conn: bool = False) -> None:
+        self._send_bytes(
+            status,
+            json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+            "application/json; charset=utf-8",
+            close_conn=close_conn,
+        )
 
-    def _send_error_json(self, status: int, message: str, err_type: str = "invalid_request_error") -> None:
-        self._send_json(status, {"error": {"message": message, "type": err_type}})
+    def _send_error_json(self, status: int, message: str, err_type: str = "invalid_request_error", *, drain_post: bool = False) -> None:
+        if drain_post:
+            try:
+                rem = min(int(self.headers.get("Content-Length", "0")), 16 * 1024 * 1024)
+                while rem > 0:
+                    chunk = self.rfile.read(min(65536, rem))
+                    if not chunk:
+                        break
+                    rem -= len(chunk)
+            except Exception:
+                pass
+        self._send_json(status, {"error": {"message": message, "type": err_type}}, close_conn=drain_post)
 
-    def _check_auth(self) -> bool:
+    def _check_auth(self, *, is_post: bool = False) -> bool:
         expected = self.server.api_key
         if not expected:
             return True
         auth = self.headers.get("Authorization", "")
         if auth == f"Bearer {expected}":
             return True
-        self._send_error_json(HTTPStatus.UNAUTHORIZED, "Invalid API key", "authentication_error")
+        self._send_error_json(HTTPStatus.UNAUTHORIZED, "Invalid API key", "authentication_error", drain_post=is_post)
         return False
 
     def do_OPTIONS(self) -> None:  # noqa: N802
@@ -167,15 +187,15 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path not in ("/v1/audio/transcriptions", "/v1/audio/translations"):
-            self._send_error_json(HTTPStatus.NOT_FOUND, f"Unknown endpoint: {path}")
+            self._send_error_json(HTTPStatus.NOT_FOUND, f"Unknown endpoint: {path}", drain_post=True)
             return
-        if not self._check_auth():
+        if not self._check_auth(is_post=True):
             return
 
         try:
             content_len = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header")
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Invalid Content-Length header", drain_post=True)
             return
         if content_len <= 0:
             self._send_error_json(HTTPStatus.BAD_REQUEST, "Empty request body")
@@ -183,7 +203,8 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
         if content_len > self.server.max_upload_bytes:
             self._send_error_json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                f"Upload exceeds limit of {self.server.max_upload_bytes // (1024 * 1024)} MB",
+                f"Upload exceeds limit of {max(1, self.server.max_upload_bytes // (1024 * 1024))} MB",
+                drain_post=True,
             )
             return
 

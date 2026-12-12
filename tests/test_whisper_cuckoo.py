@@ -364,6 +364,23 @@ class TestCudaCppWrapperUnit(unittest.TestCase):
         self.assertIn("CAUSAL=OK", msg)
         self.assertIn("GRAPH=OK", msg)
 
+    def test_cpp17_cpu_cmake_build_and_utf8_self_test(self) -> None:
+        import shutil
+        if shutil.which("cmake") is None:
+            self.skipTest("cmake not installed")
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(
+                ["cmake", "-S", str(REPO), "-B", td, "-DCMAKE_BUILD_TYPE=Release", "-DCUCKOO_ENABLE_CUDA=OFF"],
+                capture_output=True, text=True, check=True,
+            )
+            subprocess.run(["cmake", "--build", td, "--parallel"], capture_output=True, text=True, check=True)
+            bin_cands = [Path(td) / "cuckoo_whisper", Path(td) / "Release" / "cuckoo_whisper.exe", Path(td) / "cuckoo_whisper.exe"]
+            cpu_bin = next((p for p in bin_cands if p.exists()), None)
+            self.assertIsNotNone(cpu_bin)
+            proc = subprocess.run([str(cpu_bin), "--self-test"], capture_output=True, text=True, check=True)
+            self.assertIn("[PASS] Whisper CPU SIMD", proc.stdout)
+            self.assertIn("UTF8_OK", proc.stdout)
+
 
 class TestVadModule(unittest.TestCase):
     """Weight-free unit tests for engine/vad.py (silence, broadband noise, hum, speech harmonics, timestamps)."""
@@ -538,6 +555,18 @@ class TestOpenAICompatServer(unittest.TestCase):
             )
             with urllib.request.urlopen(req_tr, timeout=5) as resp:
                 self.assertEqual(json.loads(resp.read())["text"], "translated text")
+
+            # 5. Oversized POST (>1 MB) cleanly returns 413 JSON without TCP RST (ECONNRESET)
+            req_big = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/audio/transcriptions",
+                data=b"x" * (1024 * 1024 + 65536),
+                headers={"Authorization": "Bearer secret123", "Content-Type": "multipart/form-data; boundary=x"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx413:
+                urllib.request.urlopen(req_big, timeout=5)
+            self.assertEqual(ctx413.exception.code, 413)
+            ctx413.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()

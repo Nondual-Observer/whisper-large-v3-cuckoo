@@ -176,7 +176,10 @@ def main() -> None:
                         ]
                         if not pi0:
                             c_cmd.append("--no-pi0")
-                        proc = subprocess.run(c_cmd, capture_output=True, text=True, env=env, check=False)
+                        proc = subprocess.run(
+                            c_cmd, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", env=env, check=False,
+                        )
                         if proc.returncode != 0:
                             raise RuntimeError(proc.stderr.strip() or f"CPU binary failed with code {proc.returncode}")
                         lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]

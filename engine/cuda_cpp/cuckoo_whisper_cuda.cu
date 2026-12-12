@@ -1187,10 +1187,9 @@ public:
     }
 
     bool decode_window_whisper(
-        int M_xa,
-        const std::vector<float> *cross_log_m_or_null,
+        int cap,
         std::string &lang_inout,
-        double &lang_prob_out,
+        double &lang_prob_inout,
         const std::string &task,
         int max_tok,
         bool with_timestamps,
@@ -1199,10 +1198,10 @@ public:
         cuckoo_whisper::WhisperWindowResult &res_out,
         std::string &err
     ) {
-        int cap = 0;
-        if (!prepare_cross_kv(M_xa, cross_log_m_or_null, cap, err)) return false;
+        const size_t self_bytes = size_t(arch.n_text_layer) * size_t(arch.n_text_head) * size_t(arch.n_text_ctx) * 64ULL * sizeof(half);
+        CHECK_CUDA_ERR(cudaMemsetAsync(d_self_k, 0, self_bytes, stream), err);
+        CHECK_CUDA_ERR(cudaMemsetAsync(d_self_v, 0, self_bytes, stream), err);
         int32_t nxt = 0;
-        lang_prob_out = 1.0;
 
         if (!run_m1_step(tokenizer.sot, 0, cap, nxt, err)) return false;
 
@@ -1243,7 +1242,7 @@ public:
                 if (found_finite && std::isfinite(v)) lsum += std::exp(double(v) - lmax);
             }
             lang_inout = (tokenizer.lang_codes.empty() || best_idx >= tokenizer.lang_codes.size()) ? "en" : tokenizer.lang_codes[best_idx];
-            lang_prob_out = (std::isfinite(lsum) && lsum > 0.0) ? (1.0 / lsum) : 1.0;
+            lang_prob_inout = (std::isfinite(lsum) && lsum > 0.0) ? (1.0 / lsum) : 1.0;
         }
 
         const int lang_id = tokenizer.lang_token_for(lang_inout);
@@ -1301,11 +1300,14 @@ public:
         cuckoo_whisper::WhisperWindowResult &res_out,
         std::string &err
     ) {
+        int cap = 0;
+        if (!prepare_cross_kv(M_xa, cross_log_m_or_null, cap, err)) return false;
+        lang_prob_out = 1.0;
         static const double kTemps[6] = {0.0, 0.2, 0.4, 0.6, 0.8, 1.0};
         std::mt19937 rng(0);
         for (double temp : kTemps) {
             if (!decode_window_whisper(
-                    M_xa, cross_log_m_or_null, lang_inout, lang_prob_out, task, max_tok,
+                    cap, lang_inout, lang_prob_out, task, max_tok,
                     with_timestamps, temp, rng, res_out, err)) {
                 return false;
             }
@@ -1378,7 +1380,9 @@ public:
                 auto t1 = std::chrono::steady_clock::now();
                 cuckoo_whisper::WhisperWindowResult res_w;
                 double lprob = 1.0;
-                if (!decode_window_whisper(M_xa, used_pi0 ? &h_tail_bias_buf : nullptr, active_lang, lprob, task, max_tok, false, 0.0, rng, res_w, err)) {
+                int cap = 0;
+                if (!prepare_cross_kv(M_xa, used_pi0 ? &h_tail_bias_buf : nullptr, cap, err) ||
+                    !decode_window_whisper(cap, active_lang, lprob, task, max_tok, false, 0.0, rng, res_w, err)) {
                     out.ok = false; out.error = err; return out;
                 }
                 tot_dec_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();

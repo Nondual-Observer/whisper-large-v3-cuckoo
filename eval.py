@@ -90,16 +90,34 @@ def dur_bucket(dur_s: float) -> str:
 
 
 def decode_audio_bytes(audio_obj: dict[str, Any]) -> np.ndarray:
+    import subprocess
     import soundfile as sf
     from scipy.signal import resample_poly
 
-    raw_bytes = audio_obj.get("bytes")
-    if raw_bytes is not None:
-        arr, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
+    if audio_obj.get("array") is not None:
+        arr = np.asarray(audio_obj["array"], dtype=np.float32)
+        sr = int(audio_obj.get("sampling_rate") or 16000)
+    elif audio_obj.get("bytes") is not None:
+        raw_bytes = audio_obj["bytes"]
+        try:
+            arr, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
+        except Exception:
+            p = subprocess.run(
+                ["ffmpeg", "-nostdin", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"],
+                input=raw_bytes, capture_output=True, check=True,
+            )
+            return np.ascontiguousarray(np.frombuffer(p.stdout, dtype="<i2").astype(np.float32) / 32768.0)
     elif audio_obj.get("path"):
-        arr, sr = sf.read(audio_obj["path"], dtype="float32")
+        try:
+            arr, sr = sf.read(audio_obj["path"], dtype="float32")
+        except Exception:
+            p = subprocess.run(
+                ["ffmpeg", "-nostdin", "-i", str(audio_obj["path"]), "-f", "s16le", "-ac", "1", "-ar", "16000", "pipe:1"],
+                capture_output=True, check=True,
+            )
+            return np.ascontiguousarray(np.frombuffer(p.stdout, dtype="<i2").astype(np.float32) / 32768.0)
     else:
-        raise ValueError("Audio entry has neither bytes nor path")
+        raise ValueError("Audio entry has neither array, bytes, nor path")
     if arr.ndim > 1:
         arr = arr.mean(axis=1)
     if sr != 16000:
