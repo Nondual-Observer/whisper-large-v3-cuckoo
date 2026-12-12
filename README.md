@@ -1,0 +1,121 @@
+# Whisper-Large-v3 Cuckoo (openai/whisper-large-v3, 0.90 GB)
+
+[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+
+**[Русский README](README_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Hugging Face Weights](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[.sph Spec](docs/SPH_V30_WHISPER_SPEC.md)** · **[Datasets & Licenses](DATASETS_AND_LICENSES.md)**
+
+> **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Base model:** [openai/whisper-large-v3](https://huggingface.co/openai/whisper-large-v3) (Apache-2.0)  
+> **Weights:** [Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) (`whisper_large_v3_cuckoo.sph`)  
+> **Theory (DOT):** [Part I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643)  
+> **License:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
+> **Patent Pending (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007.
+
+Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognition model (1.54B parameters, 100 languages) into a single standalone 4-bit file without fine-tuning. Weights, norms, mel filterbanks, and tokenizer assets live inside `whisper_large_v3_cuckoo.sph`, while zero-unpack engines run natively on Apple Silicon (MLX Metal), NVIDIA GPUs (CUDA C++17 and Python Triton), and pure CPU (C++17). Full analysis and protocols are published in the [release article](article/ARTICLE_EN.md).
+
+![Model Specifications: 16-bit, 4-bit, and Cuckoo](cards/card_whisper_cuckoo_01_specs_en.png)
+
+- **Unified Memory Footprint (CPU & MLX Metal):** on one CPU x86 core, the entire process including weights (0.90 GB) fits in 1.16 GB RAM vs. 3.34 GB for 16-bit. On Apple M1 Max, process peak drops from 4.11 to 1.54 GB, and pure GPU memory holds at 1.20 – 1.24 GB across a 44-hour suite vs. 6.66 GB for 16-bit and 1.70 – 2.77 GB for 4-bit.
+
+![Runtime Memory on CPU and MLX Metal (EN)](cards/card_whisper_cuckoo_02_memory_en.png)
+
+- **CUDA VRAM (Python & C++):** on NVIDIA Tesla T4, the native CUDA C++17 engine uses 1.41 GB VRAM vs. 3.53 GB for C++ 16-bit, while the Python Triton engine uses 1.66 GB vs. 9.30 GB for PyTorch FP16.
+
+![VRAM Usage in CUDA: Python and C++ (EN)](cards/card_whisper_cuckoo_02b_memory_cuda_en.png)
+
+- **Relative Speedup (GPU & CPU):** on CUDA short clips, native C++17 runs 3.8x faster than 16-bit and 2.8x faster than 4-bit, while Python Triton beats both Python baselines by 7x with over 100x faster cold load (0.86 s vs. 92.4 s). On Apple M1 Max, Cuckoo runs 23% faster than 16-bit and 19% faster than 4-bit on short clips (and 9 – 23% faster across full English splits), while one CPU x86 core runs 4.3x faster than 16-bit and 2.4x faster than 4-bit.
+
+![GPU Speed (EN)](cards/card_whisper_cuckoo_03_speed_gpu_en.png)
+
+![Pure CPU Speed (EN)](cards/card_whisper_cuckoo_04_speed_cpu_en.png)
+
+- **Full 22,052-Clip Benchmarks (100% splits, 0% cutoffs):** all three assemblies were evaluated head-to-head on identical Apple Silicon hardware under greedy decoding (beam = 1). On long-form Meanwhile (>30s), Cuckoo holds parity with 16-bit at zero loops while making 21% fewer errors than 4-bit; on noisy LibriSpeech test-other it cuts WER by 11 – 12% vs. both baselines with half the insertions, and on Earnings-22 calls it reduces loops 4 – 7x at lower overall WER.
+
+![Meanwhile: Long-Form Audio >30s (EN)](cards/card_whisper_cuckoo_05a_meanwhile_en.png)
+
+![LibriSpeech test-other: Noise & Accents (EN)](cards/card_whisper_cuckoo_05b_ls_other_en.png)
+
+![Earnings-22: Corporate Calls (EN)](cards/card_whisper_cuckoo_05c_earnings22_en.png)
+
+## Benchmark Summary (22,052 Clips, 43.8 Hours, beam = 1)
+
+| Dataset (100% split) | Samples | Metric | 16-bit ↓ | 4-bit ↓ | **Cuckoo ↓** | Loops (16 / 4 / Ck) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Meanwhile (>30s long-form) | 64 | WER | 5.20% | 6.52% | **5.17%** | 0 / 1 / **0** |
+| LibriSpeech test-other | 2,939 | WER | 4.03% | 4.00% | **3.56%** | 0 / 0 / **0** |
+| Earnings-22 (calls) | 2,741 | WER | 11.68% | 12.06% | **11.04%** | 4 / 7 / **1** |
+| LibriSpeech test-clean | 2,620 | WER | n/a | 2.05% | **1.75%** | n/a / 0 / **0** |
+| VoxPopuli (EN) | 1,842 | WER | 8.61% (HF) | n/a | **7.51%** | n/a / n/a / **0** |
+| AMI-Cleaned (EN) | 7,805 | WER | **13.63%** (HF) | n/a | 15.12% | n/a / n/a / 1 |
+| FLEURS (DE, ES, FR) | 2,446 | WER | n/a | n/a | 6.04% / 4.28% / 7.06% | n/a / n/a / **0** |
+| FLEURS (ZH, JA) | 1,595 | CER | n/a | n/a | 6.57% / 4.77% | n/a / n/a / **0** |
+
+*Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking; zero ceiling cutoffs occurred across the entire suite. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`METRICS_CERTIFICATE.json`](verification/METRICS_CERTIFICATE.json).*
+
+## Weight File
+
+| File | Role | Exact Size | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| `whisper_large_v3_cuckoo.sph` | Standalone 4-bit container | 0.90 GB (967,932,186 bytes) | `458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca` |
+
+## Engines and Quickstart
+
+- **Apple Silicon (MLX Metal):** macOS 8 – 16 GB RAM, `pip install -r requirements-mlx.txt`, direct Metal kernels.
+- **NVIDIA GPU (CUDA C++17 or PyTorch Triton):** Linux or Windows 4+ GB VRAM, build via `CMakeLists.txt` with CUDA Toolkit or `pip install -r requirements-cuda.txt`.
+- **Pure CPU (C++17, zero GPU):** no Python required, build via CMake for x86_64 (AVX2) and ARM64, thread count `-t`.
+
+```bash
+# 1. Download the weight container from Hugging Face
+huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
+  whisper_large_v3_cuckoo.sph --local-dir .
+
+# 2. Offline integrity and unit test check (0 GPU)
+python3 verification/verify_repo_integrity.py
+python3 -m unittest discover -s tests -v
+
+# 3. Transcribe on GPU (auto-selects MLX Metal or CUDA C++17 / Triton)
+python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --srt sample.srt
+
+# 4. Reproduce Open ASR and FLEURS benchmarks
+python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
+
+# 5. Build native C++17 CPU (and CUDA when nvcc is available)
+cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/cuckoo_build --parallel
+/tmp/cuckoo_build/cuckoo_whisper --self-test
+/tmp/cuckoo_build/cuckoo_whisper -m whisper_large_v3_cuckoo.sph -w sample.wav -l auto -t 4
+```
+
+Add `--no-pi0` to run full 30-second encoder frames instead of skipping trailing silence in short clips.
+
+## Repository Layout
+
+- `article/`: main release article ([EN](article/ARTICLE_EN.md), [RU](article/ARTICLE_RU.md)).
+- `run_whisper.py`, `eval.py`, and requirements files: unified CLI, Python API, and benchmark evaluator.
+- `engine/`: Metal/MLX (`metal_mlx/`), native CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), and pure C++17 CPU (`cpu_cpp/`) engines with `CMakeLists.txt`.
+- `converter/`: container builder ([`convert_whisper_large_v3_to_sph.py`](converter/convert_whisper_large_v3_to_sph.py)).
+- `tests/`: standalone unit and math tests (`python3 -m unittest discover -s tests -v`).
+- `cards/`, `docs/`, `verification/`: EN/RU cards, [format specification](docs/SPH_V30_WHISPER_SPEC.md), metrics certificate, and integrity verifier.
+
+## Citation
+
+```bibtex
+@misc{zhuk2026whispercuckoo,
+  author       = {Zhuk, Igor M.},
+  title        = {Whisper-Large-v3 Cuckoo: Single-File 4-Bit Spherical Build for GPU and Pure CPU},
+  year         = {2026},
+  url          = {https://github.com/Nondual-Observer/whisper-large-v3-cuckoo}
+}
+```
+
+## Research Support
+
+This work is developed as independent open research. Support funds compute and public verification.
+
+| Currency | Network | Address |
+| :--- | :--- | :--- |
+| Bitcoin | BTC | `bc1qlaxsrum7fxpml57nsrtkjfkkxl5v3xtj4d0uxe` |
+| USDT | TRC20 | `TM8U2EqVaT3tjvG6NyuKTqY4F5qc2A69Sy` |
+| Ethereum | ETH | `0x4fFc68f0d55d19Fa5EBd5f6570a41E100aFe4a98` |
+
+## License and Patent Notice
+
+The engine code, `.sph` container format, and quantized weights are distributed under the **Cuckoo Non-Commercial Research License v1.0** ([LICENSE](LICENSE)) strictly for non-commercial research and personal evaluation. **No patent license is granted for commercial use.** Priority is protected by Russian Patent Applications (FIPS) No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, and No. 2026138007. Upstream attribution for openai/whisper-large-v3 (Apache-2.0) is retained in [DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md).

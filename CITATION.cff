@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+title: "Whisper-Large-v3 Cuckoo: Self-Contained SPH3V30 Speech Recognition Across Apple MLX, NVIDIA CUDA, and Pure C++17 CPU"
+message: "If you use this software or compressed weights in academic research, please cite this work."
+authors:
+  - family-names: Zhuk
+    given-names: Igor M.
+    orcid: "https://orcid.org/0009-0003-1670-8388"
+license: NOASSERTION
+version: "1.2.0"
+date-released: "2026-12-12"
+repository-code: "https://github.com/Nondual-Observer/whisper-large-v3-cuckoo"
+url: "https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo"

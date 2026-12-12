@@ -1,0 +1,53 @@
+Cuckoo Non-Commercial Research License v1.0
+Copyright (c) 2026 Igor M. Zhuk (Nondual-Observer, ORCID: 0009-0003-1670-8388). All rights reserved.
+
+1. Definitions
+"Licensor" means Igor M. Zhuk (Nondual-Observer), the copyright and patent rights holder.
+"Work" means the Whisper-Large-v3 Cuckoo (openai/whisper-large-v3-DOT-Cuckoo) inference engines
+(Apple MLX/Metal, NVIDIA CUDA/Triton, C++17 AVX2/ARM64-NEON), source code, header files,
+self-contained SPH3V30 v3.0 container specification and converter, Pi_0 causal-metric silence
+condensation runtime, benchmarks, documentation, and associated compressed/modified model weights
+(`whisper_large_v3_cuckoo.sph` and any derivatives thereof).
+"Commercial Use" means any use of the Work, directly or indirectly, intended for or directed
+toward commercial advantage or monetary compensation, including without limitation:
+(a) distributing or embedding the Work in commercial or monetized software, products,
+SDKs, or hardware; (b) offering hosted ASR/translation inference, SaaS, API, or cloud services;
+or (c) internal business or corporate production deployment.
+
+2. Grant of Non-Commercial Research License
+Subject to the terms and conditions of this License, Licensor hereby grants You a revocable,
+non-exclusive, non-transferable, royalty-free copyright license to use, copy, and evaluate
+the Work solely for personal, academic, educational, and non-commercial research purposes,
+provided that all copies or substantial portions of the Work retain this License and all
+copyright and patent notices.
+
+3. Prohibition of Commercial Use
+Commercial Use of the Work (or any derivative work thereof) is strictly prohibited without
+a separate prior written commercial license agreement with Licensor.
+
+4. Patent Reservation - No Commercial Patent Grant
+No patent license is granted for commercial use.
+All patent rights, pending or future patent applications (including without limitation
+RU Appl. Nos. 2026137954 (filed 2026-12-04), 2026137952 (filed 2026-12-04),
+2026138012 (filed 2026-12-06), 2026138010 (filed 2026-12-06), and
+2026138007 (filed 2026-12-06)), and inventions embodied in or practiced by the Work
+(including spherical FWHT-64 S63 quantization, SIMD LUT16/Q8 kernels, Pi_0 silence condensation,
+and self-contained SPH3V30 weight containers) are expressly reserved by Licensor.
+Nothing in this License shall be construed as granting, by implication, estoppel, exhaustion,
+or otherwise, any license or right under any patent of Licensor for any Commercial Use.
+
+5. Upstream Model Attribution (Apache License 2.0 & MIT Notice)
+Model weights in `whisper_large_v3_cuckoo.sph` are derived from the base model
+`openai/whisper-large-v3` (Copyright OpenAI), originally distributed under the Apache License,
+Version 2.0 (https://huggingface.co/openai/whisper-large-v3), alongside MIT-licensed Whisper
+filterbank and BPE assets (`mel_filters`, `multilingual.tiktoken`). Pursuant to Section 4 of
+the Apache License, Version 2.0, Licensor's modifications, custom container format, inference
+engines, and derivative compressed weights as a whole are licensed solely under the terms of
+this Cuckoo Non-Commercial Research License v1.0, and NOT under the Apache License, Version 2.0.
+
+6. Disclaimer of Warranty and Limitation of Liability
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+AND NON-INFRINGEMENT. IN NO EVENT SHALL LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT
+OF, OR IN CONNECTION WITH THE WORK OR THE USE OR OTHER DEALINGS IN THE WORK.

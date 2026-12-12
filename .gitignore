@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+._*
+build/
+*.sph
+*.safetensors
+*.bin
+*.gguf
+*.tmp

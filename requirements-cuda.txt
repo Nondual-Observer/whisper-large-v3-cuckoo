@@ -1,0 +1,5 @@
+torch>=2.3.0
+triton>=2.3.0; platform_system == "Linux"
+triton-windows>=3.1.0; platform_system == "Windows"
+numpy>=1.26.0
+tiktoken>=0.7.0

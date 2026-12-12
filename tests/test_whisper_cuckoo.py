@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Standalone weight-free unit & invariant test suite for Whisper-Large-v3 Cuckoo.
+Runs with zero GPU and zero external weight downloads:
+  python3 -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+import numpy as np
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from converter.convert_whisper_large_v3_to_sph import (  # noqa: E402
+    H64_NP,
+    S63_LUT,
+    SPH3_MAGIC,
+    is_quantizable_2d_linear,
+    quantize_i8_g64,
+    quantize_u4_s63_g64,
+    select_i8_promotion_set,
+    sinusoids_np,
+)
+import run_whisper  # noqa: E402
+
+HAS_TORCH = importlib.util.find_spec("torch") is not None
+HAS_MLX = importlib.util.find_spec("mlx") is not None
+HAS_TIKTOKEN = importlib.util.find_spec("tiktoken") is not None
+
+
+def _write_pcm16_wav(path: Path, samples: np.ndarray, sr: int = 16000, channels: int = 1) -> None:
+    pcm = np.clip(np.round(samples * 32767.0), -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+
+class TestSphericalMathInvariants(unittest.TestCase):
+    def test_s63_codebook_odd_symmetry_and_bounds(self) -> None:
+        self.assertEqual(S63_LUT.shape, (16,))
+        self.assertAlmostEqual(float(np.max(np.abs(S63_LUT[:8] + S63_LUT[15:7:-1]))), 0.0, places=7)
+        self.assertTrue(bool(np.all(np.diff(S63_LUT) > 0.0)))
+        self.assertAlmostEqual(float(S63_LUT[0]), -1.0, places=6)
+        self.assertAlmostEqual(float(S63_LUT[-1]), 1.0, places=6)
+
+    def test_hadamard_64_involution_and_planar32_orthogonality(self) -> None:
+        h = H64_NP.astype(np.float64)
+        self.assertEqual(h.shape, (64, 64))
+        self.assertLess(float(np.max(np.abs(h - h.T))), 1e-6)
+        self.assertLess(float(np.max(np.abs(h @ h - np.eye(64)))), 1e-6)
+        perm = np.concatenate([np.arange(0, 64, 2), np.arange(1, 64, 2)])
+        hp = h[:, perm]
+        self.assertLess(float(np.max(np.abs(hp @ hp.T - np.eye(64)))), 1e-6)
+
+        # Verify 6-stage Stockham/Pease butterfly + even/odd permutation matches H64 @ P
+        rng = np.random.RandomState(42)
+        x = rng.randn(20, 64).astype(np.float64)
+        v = x.copy()
+        for _ in range(6):
+            p = v.reshape(20, 32, 2)
+            v = np.concatenate([p[:, :, 0] + p[:, :, 1], p[:, :, 0] - p[:, :, 1]], axis=1)
+        v *= 0.125
+        p = v.reshape(20, 32, 2)
+        v_perm = np.concatenate([p[:, :, 0], p[:, :, 1]], axis=1)
+        self.assertLess(float(np.max(np.abs(v_perm - (x @ hp)))), 1e-6)
+
+    def test_sinusoids_shape_and_finite(self) -> None:
+        s = sinusoids_np(1500, 1280)
+        self.assertEqual(s.shape, (1500, 1280))
+        self.assertEqual(s.dtype, np.float16)
+        self.assertTrue(bool(np.all(np.isfinite(s))))
+
+
+class TestConverterAndQuantization(unittest.TestCase):
+    def test_kl12_promotion_set_exact_count(self) -> None:
+        prom = select_i8_promotion_set()
+        self.assertEqual(len(prom), 88)  # 8 enc blocks * 6 + 4 dec blocks * 10
+        self.assertNotIn("decoder.token_embedding.weight", prom)
+        self.assertIn("encoder.blocks.0.attn.query.weight", prom)
+        self.assertIn("decoder.blocks.31.mlp2.weight", prom)
+
+    def test_quantizable_filter(self) -> None:
+        self.assertTrue(is_quantizable_2d_linear("encoder.blocks.0.mlp1.weight", np.zeros((5120, 1280), dtype=np.float16)))
+        self.assertFalse(is_quantizable_2d_linear("encoder.positional_embedding", np.zeros((1500, 1280), dtype=np.float16)))
+        self.assertFalse(is_quantizable_2d_linear("encoder.conv1.weight", np.zeros((1280, 128, 3), dtype=np.float16)))
+        self.assertFalse(is_quantizable_2d_linear("odd.weight", np.zeros((64, 100), dtype=np.float16)))
+
+    def test_u4_and_i8_quantize_roundtrip(self) -> None:
+        rng = np.random.RandomState(7)
+        R, C = 32, 128
+        w = (rng.randn(R, C) * 0.15).astype(np.float16)
+        w_rot_ref = w.astype(np.float32).reshape(-1, 64) @ H64_NP
+
+        wb4, sb4 = quantize_u4_s63_g64(w)
+        self.assertEqual(len(wb4), R * (C // 2))
+        self.assertEqual(len(sb4), R * (C // 64) * 2)
+        packed = np.frombuffer(wb4, dtype=np.uint8).reshape(R, C // 2)
+        sc4 = np.frombuffer(sb4, dtype=np.float16).astype(np.float32).reshape(R, C // 64, 1)
+        idx = np.stack([packed & 0x0F, packed >> 4], axis=-1).reshape(R, C // 64, 64)
+        w4_deq = (S63_LUT[idx] * sc4).reshape(R * (C // 64), 64)
+        rel_err4 = float(np.linalg.norm(w4_deq - w_rot_ref) / np.linalg.norm(w_rot_ref))
+        self.assertLess(rel_err4, 0.14)
+
+        wb8, sb8 = quantize_i8_g64(w)
+        self.assertEqual(len(wb8), R * C)
+        self.assertEqual(len(sb8), R * (C // 64) * 2)
+        q8 = np.frombuffer(wb8, dtype=np.int8).astype(np.float32).reshape(R, C // 64, 64)
+        sc8 = np.frombuffer(sb8, dtype=np.float16).astype(np.float32).reshape(R, C // 64, 1)
+        w8_deq = (q8 * (sc8 / 127.0)).reshape(R * (C // 64), 64)
+        rel_err8 = float(np.linalg.norm(w8_deq - w_rot_ref) / np.linalg.norm(w_rot_ref))
+        self.assertLess(rel_err8, 0.01)
+
+
+@unittest.skipUnless(HAS_TORCH and HAS_TIKTOKEN, "torch or tiktoken not installed")
+class TestCudaEngineUnit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from engine.cuda_triton import cuckoo_whisper_cuda as cwc
+        cls.cwc = cwc
+
+    def test_language_normalization(self) -> None:
+        self.assertIsNone(self.cwc.normalize_language("auto"))
+        self.assertIsNone(self.cwc.normalize_language(None))
+        self.assertEqual(self.cwc.normalize_language("EN"), "en")
+        self.assertEqual(self.cwc.normalize_language("russian"), "ru")
+        self.assertEqual(self.cwc.normalize_language("mandarin"), "zh")
+        with self.assertRaises(ValueError):
+            self.cwc.normalize_language("klingon")
+
+    def test_srt_formatting(self) -> None:
+        self.assertEqual(self.cwc.format_srt_ts(0.0), "00:00:00,000")
+        self.assertEqual(self.cwc.format_srt_ts(3661.25), "01:01:01,250")
+        srt = self.cwc.format_srt([
+            {"start": 0.0, "end": 2.5, "text": "Hello world"},
+            {"start": 2.5, "end": 4.0, "text": "   "},
+            {"start": 4.0, "end": 6.1, "text": "Second line"},
+        ])
+        self.assertEqual(
+            srt,
+            "1\n00:00:00,000 --> 00:00:02,500\nHello world\n\n"
+            "2\n00:00:04,000 --> 00:00:06,100\nSecond line\n",
+        )
+
+    def test_smart_chunking_valley_and_continuity(self) -> None:
+        sr = 16000
+        short = np.zeros(sr * 10, dtype=np.float32)
+        self.assertEqual(self.cwc.split_audio_30s(short), [(0, len(short))])
+
+        wav = np.full(sr * 65, 0.4, dtype=np.float32)
+        wav[sr * 24 : sr * 26] = 0.0
+        # Default fixed 30s slicing (no energy-valley guessing)
+        fixed_spans = self.cwc.split_audio_30s(wav, experimental_silence_split=False)
+        self.assertEqual(fixed_spans, [(0, sr * 30), (sr * 30, sr * 60), (sr * 60, len(wav))])
+
+        # Optional experimental silence-valley split
+        spans = self.cwc.split_audio_30s(wav, experimental_silence_split=True)
+        self.assertGreaterEqual(len(spans), 2)
+        self.assertEqual(spans[0][0], 0)
+        self.assertEqual(spans[-1][1], len(wav))
+        self.assertGreaterEqual(spans[0][1], sr * 24)
+        self.assertLessEqual(spans[0][1], sr * 26)
+        for i in range(1, len(spans)):
+            self.assertEqual(spans[i][0], spans[i - 1][1])
+            self.assertLessEqual(spans[i][1] - spans[i][0], sr * 30)
+
+    def test_wav_loader_and_short_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p_mono = Path(td) / "mono.wav"
+            sig = (np.sin(np.linspace(0, 20, 8000)) * 0.5).astype(np.float32)
+            _write_pcm16_wav(p_mono, sig, sr=16000, channels=1)
+            loaded = self.cwc.load_audio_mono_16k_np(p_mono)
+            self.assertEqual(loaded.shape, (8000,))
+            self.assertLess(float(np.max(np.abs(loaded - sig))), 1e-3)
+
+            p_stereo = Path(td) / "stereo.wav"
+            st = np.stack([sig, sig], axis=1).reshape(-1)
+            _write_pcm16_wav(p_stereo, st, sr=16000, channels=2)
+            loaded_st = self.cwc.load_audio_mono_16k_np(p_stereo)
+            self.assertEqual(loaded_st.shape, (8000,))
+
+            with self.assertRaises(FileNotFoundError):
+                self.cwc.load_audio_mono_16k_np(Path(td) / "missing.wav")
+
+    def test_corrupt_sph_rejected_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.sph"
+            bad.write_bytes(b"NOTSPH30" + struct.pack("<II", 3, 2) + b"{}")
+            with self.assertRaises(ValueError):
+                self.cwc.CuckooWhisperTorch(bad, device="cpu")
+
+            trunc = Path(td) / "trunc.sph"
+            trunc.write_bytes(SPH3_MAGIC[:4])
+            with self.assertRaises(ValueError):
+                self.cwc.CuckooWhisperTorch(trunc, device="cpu")
+
+    def test_cpu_kernel_parity_self_test(self) -> None:
+        res = self.cwc.run_synthetic_kernel_self_test(device="cpu")
+        self.assertEqual(res["device"], "cpu")
+        self.assertLess(res["k1280_r1280_m1"]["u4_diff"], 1e-2)
+        self.assertLess(res["k1280_r3840_m1"]["u4_diff"], 1e-2)
+        self.assertLess(res["k5120_r1280_m1"]["u4_diff"], 1e-2)
+        self.assertLess(res["k5120_r64_m37"]["i8_diff"], 1e-2)
+
+    def test_pi0_compressed_sdpa_exact_parity(self) -> None:
+        import torch
+        import torch.nn.functional as F
+
+        rng = np.random.RandomState(2026)
+        H, HD = 4, 64
+        mult = [1, 1, 1, 1, 1, 1, 5, 7, 9, 8]  # sum = 35
+        q = torch.from_numpy((rng.randn(1, H, 1, HD) * 0.2).astype(np.float32))
+        kc = torch.from_numpy((rng.randn(1, H, len(mult), HD) * 0.2).astype(np.float32))
+        vc = torch.from_numpy((rng.randn(1, H, len(mult), HD) * 0.2).astype(np.float32))
+        log_m = torch.log(torch.tensor(mult, dtype=torch.float32)).view(1, 1, 1, len(mult))
+
+        # Expand compressed keys/values by exact multiplicity
+        idx_exp = torch.tensor([i for i, m in enumerate(mult) for _ in range(m)], dtype=torch.long)
+        ke = kc[:, :, idx_exp, :]
+        ve = vc[:, :, idx_exp, :]
+
+        scale = HD ** -0.5
+        out_comp = F.scaled_dot_product_attention(q, kc, vc, attn_mask=log_m, scale=scale)
+        out_exp = F.scaled_dot_product_attention(q, ke, ve, scale=scale)
+        self.assertLess(float((out_comp - out_exp).abs().max().item()), 1e-5)
+
+        # Verify padded cap with -inf mask preserves exact result
+        cap = 16
+        k_pad = torch.zeros((1, H, cap, HD), dtype=torch.float32)
+        v_pad = torch.zeros((1, H, cap, HD), dtype=torch.float32)
+        cbias = torch.full((1, 1, 1, cap), float("-inf"), dtype=torch.float32)
+        k_pad[:, :, : len(mult), :] = kc
+        v_pad[:, :, : len(mult), :] = vc
+        cbias[:, :, :, : len(mult)] = log_m
+        out_pad = F.scaled_dot_product_attention(q, k_pad, v_pad, attn_mask=cbias, scale=scale)
+        self.assertLess(float((out_pad - out_exp).abs().max().item()), 1e-5)
+
+
+@unittest.skipUnless(HAS_MLX and HAS_TIKTOKEN, "mlx or tiktoken not installed")
+class TestMlxEngineUnit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        from engine.metal_mlx import cuckoo_whisper_mlx as cwm
+        cls.cwm = cwm
+
+    def test_corrupt_sph_rejected_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.sph"
+            bad.write_bytes(b"NOTSPH30" + struct.pack("<II", 3, 2) + b"{}")
+            with self.assertRaises(ValueError):
+                self.cwm.CuckooWhisperMLX(bad)
+
+            trunc = Path(td) / "trunc.sph"
+            trunc.write_bytes(SPH3_MAGIC[:4])
+            with self.assertRaises(ValueError):
+                self.cwm.CuckooWhisperMLX(trunc)
+
+    def test_srt_formatting(self) -> None:
+        srt = self.cwm.format_srt([
+            {"start": 0.0, "end": 2.5, "text": "Hello world"},
+            {"start": 2.5, "end": 4.0, "text": "   "},
+            {"start": 4.0, "end": 6.1, "text": "Second line"},
+        ])
+        self.assertEqual(
+            srt,
+            "1\n00:00:00,000 --> 00:00:02,500\nHello world\n\n"
+            "2\n00:00:04,000 --> 00:00:06,100\nSecond line\n",
+        )
+
+
+class TestRunnerCLI(unittest.TestCase):
+    def test_resolve_sph_path_env_and_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake = Path(td) / "model.sph"
+            fake.write_bytes(b"x")
+            self.assertEqual(run_whisper.resolve_sph_path(str(fake)), fake)
+            old_env = os.environ.get("CUCKOO_WHISPER_SPH")
+            try:
+                os.environ["CUCKOO_WHISPER_SPH"] = str(fake)
+                self.assertEqual(run_whisper.resolve_sph_path(None), fake)
+            finally:
+                if old_env is None:
+                    os.environ.pop("CUCKOO_WHISPER_SPH", None)
+                else:
+                    os.environ["CUCKOO_WHISPER_SPH"] = old_env
+            with self.assertRaises(FileNotFoundError):
+                run_whisper.resolve_sph_path(str(Path(td) / "nope.sph"))
+
+    def test_cli_help_and_bad_max_tokens(self) -> None:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        p_ok = subprocess.run([sys.executable, str(REPO / "run_whisper.py"), "--help"], capture_output=True, text=True, env=env)
+        self.assertEqual(p_ok.returncode, 0)
+        p_bad = subprocess.run([sys.executable, str(REPO / "run_whisper.py"), "--max-tokens", "0"], capture_output=True, text=True, env=env)
+        self.assertNotEqual(p_bad.returncode, 0)
+
+
+class TestCudaCppWrapperUnit(unittest.TestCase):
+    """Pure-Python / shared-lib unit tests for engine/cuda_cpp/cuckoo_whisper_cuda_cpp.py (no torch required)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from engine.cuda_cpp import cuckoo_whisper_cuda_cpp as cwcpp
+        cls.cwcpp = cwcpp
+
+    def test_parse_cuda_device_id(self) -> None:
+        self.assertEqual(self.cwcpp.parse_cuda_device_id(None), 0)
+        self.assertEqual(self.cwcpp.parse_cuda_device_id("auto"), 0)
+        self.assertEqual(self.cwcpp.parse_cuda_device_id("cuda"), 0)
+        self.assertEqual(self.cwcpp.parse_cuda_device_id("cuda:1"), 1)
+        self.assertEqual(self.cwcpp.parse_cuda_device_id(2), 2)
+        self.assertEqual(self.cwcpp.parse_cuda_device_id("3"), 3)
+
+    def test_format_srt_and_native_wav_detection(self) -> None:
+        srt = self.cwcpp.format_srt([
+            {"start": 0.0, "end": 1.25, "text": " Hello world "},
+            {"start": 1.25, "end": 2.0, "text": "   "},
+            {"start": 2.5, "end": 65.5, "text": "Second line"},
+        ])
+        self.assertEqual(
+            srt,
+            "1\n00:00:00,000 --> 00:00:01,250\nHello world\n\n"
+            "2\n00:00:02,500 --> 00:01:05,500\nSecond line\n",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p_ok = Path(td) / "ok.wav"
+            with wave.open(str(p_ok), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(b"\x00\x00" * 160)
+            self.assertTrue(self.cwcpp._is_native_16k_mono_wav(p_ok))
+
+            p_44k = Path(td) / "bad_sr.wav"
+            with wave.open(str(p_44k), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(44100)
+                wf.writeframes(b"\x00\x00" * 160)
+            self.assertFalse(self.cwcpp._is_native_16k_mono_wav(p_44k))
+            self.assertFalse(self.cwcpp._is_native_16k_mono_wav(Path(td) / "clip.mp3"))
+
+    def test_cuda_cpp_shared_lib_self_test_when_built(self) -> None:
+        lib_cands = [
+            REPO / "build" / "libcuckoo_whisper_cuda.so",
+            REPO / "build" / "libcuckoo_whisper_cuda.dylib",
+        ]
+        if not any(p.exists() for p in lib_cands):
+            self.skipTest("libcuckoo_whisper_cuda not built in local build/")
+        msg = self.cwcpp.run_cuda_cpp_self_test("cuda:0")
+        self.assertIn("[PASS] CUDA C++17 27/27 kernels", msg)
+        self.assertIn("CAUSAL=OK", msg)
+        self.assertIn("GRAPH=OK", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()
