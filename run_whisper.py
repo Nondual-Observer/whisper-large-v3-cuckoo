@@ -120,7 +120,8 @@ def main() -> None:
     ap.add_argument("--lang", default="auto", help="Language ('auto', 'en', 'ru', ...) or full name ('russian')")
     ap.add_argument("--task", default="transcribe", choices=["transcribe", "translate"])
     ap.add_argument("--no-pi0", action="store_true", help="Disable encoder padding condensation")
-    ap.add_argument("--experimental-silence-split", action="store_true", help="Experimental untested energy-based >30s silence splitting (prefer external Silero VAD)")
+    ap.add_argument("--vad", choices=["off", "auto", "energy", "silero"], default="off", help="Voice activity detection filter for long/silent streams (default: off)")
+    ap.add_argument("--experimental-silence-split", action="store_true", help="Experimental untested energy-based >30s silence splitting (prefer --vad auto or silero)")
     ap.add_argument("--max-tokens", type=int, default=224, help="Max decoded tokens per 30s window")
     ap.add_argument("--device", default=None, help="CUDA/PyTorch device (e.g. 'cuda', 'cuda:0', 'mps', 'cpu')")
     ap.add_argument("--out", default=None, help="Write plain-text transcript to file")
@@ -136,6 +137,90 @@ def main() -> None:
     backend = detect_best_backend() if args.backend == "auto" else args.backend
     audio_in = args.audio or args.audio_pos
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+
+    if args.vad != "off" and not args.self_test:
+        if not audio_in:
+            ap.error("Provide an audio file (e.g. `python3 run_whisper.py audio.wav --vad auto`)")
+        import json
+        from engine.vad import format_srt, transcribe_with_vad
+
+        if backend == "cpu":
+            cpu_bin = Path(args.cpu_bin)
+            if not cpu_bin.exists():
+                raise SystemExit(
+                    f"Compiled CPU binary not found at {cpu_bin}. "
+                    f"Build with: cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"
+                )
+            sph = resolve_sph_path(args.sph)
+            n_threads = args.threads if args.threads > 0 else max(2, min(8, os.cpu_count() or 4))
+
+            class _CpuBinVadModel:
+                def transcribe(self, chunk: Any, language: str = "auto", task: str = "transcribe", pi0: bool = True, max_tok: int = 224) -> dict[str, Any]:
+                    import re
+                    import tempfile
+                    import wave
+                    import numpy as np
+
+                    pcm = np.clip(np.asarray(chunk, dtype=np.float32) * 32767.0, -32768.0, 32767.0).astype("<i2")
+                    with tempfile.NamedTemporaryFile(prefix="cuckoo_cpu_vad_", suffix=".wav", delete=False) as tf:
+                        wav_tmp = Path(tf.name)
+                    try:
+                        with wave.open(str(wav_tmp), "wb") as wf:
+                            wf.setnchannels(1)
+                            wf.setsampwidth(2)
+                            wf.setframerate(16000)
+                            wf.writeframes(pcm.tobytes())
+                        c_cmd = [
+                            str(cpu_bin), "-m", str(sph), "-w", str(wav_tmp),
+                            "-l", language, "--task", task, "-t", str(n_threads), "--max-tokens", str(max_tok),
+                        ]
+                        if not pi0:
+                            c_cmd.append("--no-pi0")
+                        proc = subprocess.run(c_cmd, capture_output=True, text=True, env=env, check=False)
+                        if proc.returncode != 0:
+                            raise RuntimeError(proc.stderr.strip() or f"CPU binary failed with code {proc.returncode}")
+                        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+                        hdr = lines[0] if lines and lines[0].startswith("[CPU-SPH") else ""
+                        txt = "\n".join(lines[1:] if hdr else lines).strip()
+                        m_lang = re.search(r"lang=([^\s|\]]+)", hdr)
+                        det_l = m_lang.group(1) if m_lang else (None if language == "auto" else language)
+                        dur = round(len(pcm) / 16000.0, 3)
+                        return {
+                            "text": txt,
+                            "language": det_l,
+                            "duration_s": dur,
+                            "segments": ([{"start": 0.0, "end": dur, "text": txt}] if txt else []),
+                            "t_enc_ms": 0.0,
+                            "t_dec_ms": 0.0,
+                        }
+                    finally:
+                        wav_tmp.unlink(missing_ok=True)
+
+            model: Any = _CpuBinVadModel()
+        else:
+            model = load_whisper(args.sph, backend=backend, device=args.device)
+
+        res = transcribe_with_vad(
+            model,
+            audio_in,
+            vad_mode=args.vad,
+            language=args.lang,
+            task=args.task,
+            pi0=not args.no_pi0,
+            max_tok=args.max_tokens,
+        )
+        print(
+            f"[CUCKOO backend={backend} vad={res.get('vad_mode')} segs={res.get('vad_speech_segments')} "
+            f"lang={res.get('language')} dur={res.get('duration_s')}s] {res.get('text', '')}",
+            flush=True,
+        )
+        if args.out:
+            Path(args.out).write_text(str(res.get("text", "")) + "\n", encoding="utf-8")
+        if args.srt:
+            Path(args.srt).write_text(format_srt(res.get("segments") or []), encoding="utf-8")
+        if args.json:
+            Path(args.json).write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+        raise SystemExit(0)
 
     if backend == "mlx":
         cmd = [sys.executable, str(ROOT / "engine/metal_mlx/cuckoo_whisper_mlx.py")]

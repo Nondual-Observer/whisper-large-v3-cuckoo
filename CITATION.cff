@@ -6,7 +6,7 @@ authors:
     given-names: Igor M.
     orcid: "https://orcid.org/0009-0003-1670-8388"
 license: NOASSERTION
-version: "1.2.0"
+version: "1.3.0"
 date-released: "2026-12-12"
 repository-code: "https://github.com/Nondual-Observer/whisper-large-v3-cuckoo"
 url: "https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo"

@@ -1,6 +1,6 @@
 {
   "repository": "Nondual-Observer/whisper-large-v3-cuckoo",
-  "generated_utc": "2026-12-12T08:30:09Z",
+  "generated_utc": "2026-12-12T08:39:31Z",
   "artifact": {
     "filename": "whisper_large_v3_cuckoo.sph",
     "exact_bytes": 967932186,
@@ -8,12 +8,12 @@
   },
   "files_sha256": {
     ".gitignore": "e2fbbf1f3c0c4f5c7468ec37987eef738b2644f824442b00b4fde383864e9f83",
-    "CITATION.cff": "6c47bc1d347a068b42f22bc9fa22cdc0637d35e447890e2bee82117394ca1550",
-    "CMakeLists.txt": "4eb6008ed84e93087c832429d9464e140c48af2de292639ba40db37f258c3ac7",
+    "CITATION.cff": "272767013f693c72414394baab105c8fb5cc9ce8976210f8a56a067148379865",
+    "CMakeLists.txt": "ecb0dfa301afba3061d5389a3273b288558e961e784d8510166a9fc593e063f4",
     "DATASETS_AND_LICENSES.md": "366e988d63779616f46354200fe3fa0bffde731413eabc71051dd25bca9dd1e3",
     "LICENSE": "003e27a6a34905c009536acb89b0f1a368e9c17430c01515c4f2d7dcc14576da",
-    "README.md": "16c1eb3f82ea2caf426e455b45afdd86737c54845dc6c77ca1e5efba165ed7c2",
-    "README_RU.md": "1694e6db535a8ac066dee3c8533ab150b0eff3c4ed3856fdb247675e26af24dc",
+    "README.md": "7438e43ed337b0304d4f3b6908feddcfa3362346850e8f08a42c5869c76834dd",
+    "README_RU.md": "0459f7fb428ebe550f556902d06cfab8ef63490beb92bbdb5684ab93d3093040",
     "article/ARTICLE_EN.md": "54cc0d0f8e291f6d1cbca41c8c723b8042ba577ea467dc7bfac60e87ea64633b",
     "article/ARTICLE_RU.md": "8feaa2595d21f842e288af001b3537341681d08a857a6282cf0be38a2067f64e",
     "cards/card_whisper_cuckoo_01_specs_en.png": "30a8df244a0e125db039c5f422ee144cd81d2836993a97558899f81ecae685c6",
@@ -46,11 +46,13 @@
     "engine/cuda_cpp/main_whisper_cuda.cpp": "c07b8a6f69ac47ff44818531921bc9361dc3505c5a0ebde76b23d18a57538e7d",
     "engine/cuda_triton/cuckoo_whisper_cuda.py": "8eb23da1fe963c2f0c6007abba476900021038d7ef6aaa00c43a521303bffa55",
     "engine/metal_mlx/cuckoo_whisper_mlx.py": "77d2d9fd294113c011d6d68078e11219ccbad63dba8e4d60ac4cefbe7c2e62c5",
+    "engine/vad.py": "97700d566fa2fa3403541853758f9c58c6371e1bbb4f486cf25f8aaef55a771c",
     "eval.py": "4459c5ca940f7625bd67264cea3df449c66e4e4ce85a71603e0c1163443ade8f",
     "requirements-cuda.txt": "9479b972f0a713e69d25df6dcd663c9348e26cc3331a4a6e481d50950af64003",
     "requirements-mlx.txt": "351f065e38858abd0b251dfa902c6be4e231d91b40eac7c9dfade34bc34838d7",
-    "run_whisper.py": "a916b927471f701a24f8597d1949d96b12a16811c5ea3299bab29e00bd3eb9ec",
-    "tests/test_whisper_cuckoo.py": "af0e02c1a3e5b263df136ba5abcbc621517cc3f2b1ddd6a948db00692c77c866",
+    "run_whisper.py": "007e24739c6fbfa5cd68a8bc692fc550f046790a09152ec7098a5735d36d6f23",
+    "server_whisper.py": "9f10dca37304884f9eb38981b239f869ad7db27149b0e41f89abe565065239de",
+    "tests/test_whisper_cuckoo.py": "3763138e6d8441fc0c483905c0d8ed9c6476afa3d2a954eb5e0c10a0d30578fe",
     "verification/METRICS_CERTIFICATE.json": "abefc290edd8c2c870431e16bc6863781367dd0b141729d1f70d7d77bc2e74e4",
     "verification/verify_repo_integrity.py": "f8cb4848d16de4b53793d7d9e5a8fba6c25512ccb4aaca46ef6bccb07126267c"
   }

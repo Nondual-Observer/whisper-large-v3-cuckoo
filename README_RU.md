@@ -2,7 +2,7 @@
 
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
-**[English README](README.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Веса на Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[Спецификация .sph](docs/SPH_V30_WHISPER_SPEC.md)** · **[Датасеты и лицензии](DATASETS_AND_LICENSES.md)**
+**[English README](README.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Веса на Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[Коллекция Cuckoo](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)** · **[Спецификация .sph](docs/SPH_V30_WHISPER_SPEC.md)** · **[Датасеты и лицензии](DATASETS_AND_LICENSES.md)**
 
 > **Автор:** И. М. Жук ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Базовая модель:** [openai/whisper-large-v3](https://huggingface.co/openai/whisper-large-v3) (Apache-2.0)  
 > **Веса:** [Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) (`whisper_large_v3_cuckoo.sph`)  
@@ -72,25 +72,30 @@ huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
 python3 verification/verify_repo_integrity.py
 python3 -m unittest discover -s tests -v
 
-# 3. Запуск на GPU (автовыбор MLX Metal или CUDA C++17 / Triton)
-python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --srt sample.srt
+# 3. Запуск на GPU (автовыбор MLX Metal или CUDA C++17 / Triton; --vad auto отсекает тишину и шум)
+python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --vad auto --srt sample.srt
 
-# 4. Воспроизведение полных бенчмарков (Open ASR и FLEURS)
+# 4. Локальный OpenAI-совместимый HTTP-сервер (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
+python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --port 8000 --vad auto
+curl -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
+  -F file=@sample.mp3 -F model=whisper-large-v3-cuckoo -F response_format=verbose_json
+
+# 5. Воспроизведение полных бенчмарков (Open ASR и FLEURS)
 python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
 
-# 5. Сборка нативного C++17 CPU (и CUDA при наличии nvcc)
+# 6. Сборка нативного C++17 CPU (и CUDA при наличии nvcc)
 cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/cuckoo_build --parallel
 /tmp/cuckoo_build/cuckoo_whisper --self-test
 /tmp/cuckoo_build/cuckoo_whisper -m whisper_large_v3_cuckoo.sph -w sample.wav -l auto -t 4
 ```
 
-Для расчёта полных 30 секунд вместо адаптивного пропуска пустого хвоста в коротких клипах добавьте `--no-pi0`.
+Флаг `--vad auto` отсекает длинную тишину и фоновый шум через Silero VAD (если установлен) либо встроенный спектральный детектор без внешних зависимостей, а `--no-pi0` включает расчёт полных 30 секунд на коротких клипах. HTTP-сервер работает со стандартным OpenAI Python SDK при указании адреса http://127.0.0.1:8000/v1.
 
 ## Содержимое репозитория
 
 - `article/`: основная статья релиза ([RU](article/ARTICLE_RU.md), [EN](article/ARTICLE_EN.md)).
-- `run_whisper.py`, `eval.py` и requirements-файлы: CLI, Python API и воспроизводимый скрипт оценки.
-- `engine/`: движки Metal/MLX (`metal_mlx/`), нативный CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`) и чистый C++17 CPU (`cpu_cpp/`) со сборкой `CMakeLists.txt`.
+- `run_whisper.py`, `server_whisper.py`, `eval.py` и requirements-файлы: CLI, Python API, OpenAI-совместимый HTTP-сервер и скрипт оценки.
+- `engine/`: движки Metal/MLX (`metal_mlx/`), нативный CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), чистый C++17 CPU (`cpu_cpp/`) и модуль VAD (`vad.py`) со сборкой `CMakeLists.txt`.
 - `converter/`: скрипт сборки контейнера ([`convert_whisper_large_v3_to_sph.py`](converter/convert_whisper_large_v3_to_sph.py)).
 - `tests/`: автономные модульные и математические тесты (`python3 -m unittest discover -s tests -v`).
 - `cards/`, `docs/`, `verification/`: карточки RU/EN, [спецификация формата](docs/SPH_V30_WHISPER_SPEC.md), сертификат метрик и верификатор.

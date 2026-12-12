@@ -365,5 +365,183 @@ class TestCudaCppWrapperUnit(unittest.TestCase):
         self.assertIn("GRAPH=OK", msg)
 
 
+class TestVadModule(unittest.TestCase):
+    """Weight-free unit tests for engine/vad.py (silence, broadband noise, hum, speech harmonics, timestamps)."""
+
+    def test_rejects_silence_white_noise_and_60hz_hum(self) -> None:
+        from engine.vad import SR, detect_speech_segments
+
+        rng = np.random.RandomState(123)
+        zeros = np.zeros(SR * 5, dtype=np.float32)
+        white = (rng.randn(SR * 5).astype(np.float32) * 0.04)
+        w_fft = np.fft.rfft(rng.randn(SR * 5))
+        f_hz = np.fft.rfftfreq(SR * 5, d=1.0 / SR)
+        f_hz[0] = 1.0
+        pink = np.fft.irfft(w_fft / np.sqrt(f_hz)).astype(np.float32)
+        pink = (pink / (np.std(pink) + 1e-9) * 0.04).astype(np.float32)
+        t = np.arange(SR * 5, dtype=np.float32) / SR
+        hum = (0.15 * np.sin(2.0 * np.pi * 60.0 * t)).astype(np.float32)
+
+        for wav in (zeros, white, pink, hum):
+            segs, bk = detect_speech_segments(wav, mode="energy")
+            self.assertEqual(bk, "energy")
+            self.assertEqual(segs, [])
+
+    def test_detects_speech_bands_and_preserves_global_timestamps(self) -> None:
+        from engine.vad import SR, detect_speech_segments, format_srt, format_vtt, transcribe_with_vad
+
+        # 8 seconds total: silence [0..2s], voiced speech-like harmonics [2..4s], silence [4..6s], burst [6..7.2s]
+        t = np.arange(SR * 8, dtype=np.float32) / SR
+        wav = np.zeros_like(t)
+        voice = (0.20 * np.sin(2.0 * np.pi * 440.0 * t) + 0.14 * np.sin(2.0 * np.pi * 880.0 * t) + 0.08 * np.sin(2.0 * np.pi * 1320.0 * t)).astype(np.float32)
+        wav[2 * SR : 4 * SR] = voice[2 * SR : 4 * SR]
+        wav[6 * SR : int(7.2 * SR)] = voice[6 * SR : int(7.2 * SR)]
+
+        segs, bk = detect_speech_segments(wav, mode="energy")
+        self.assertEqual(bk, "energy")
+        self.assertEqual(len(segs), 2)
+        self.assertLess(abs(segs[0][0] / SR - 2.0), 0.35)
+        self.assertLess(abs(segs[1][0] / SR - 6.0), 0.35)
+
+        class _FakeWhisper:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def transcribe(self, chunk: np.ndarray, language: str = "auto", task: str = "transcribe", pi0: bool = True, max_tok: int = 224) -> dict:
+                self.calls += 1
+                dur = len(chunk) / float(SR)
+                return {
+                    "text": f"chunk {self.calls}",
+                    "language": "en" if language == "auto" else language,
+                    "duration_s": round(dur, 3),
+                    "segments": [{"start": 0.0, "end": round(dur, 3), "text": f"chunk {self.calls}"}],
+                    "t_enc_ms": 1.0,
+                    "t_dec_ms": 2.0,
+                }
+
+        fake = _FakeWhisper()
+        res = transcribe_with_vad(fake, wav, vad_mode="energy", language="auto")
+        self.assertEqual(fake.calls, 2)
+        self.assertEqual(res["text"], "chunk 1 chunk 2")
+        self.assertEqual(res["vad_speech_segments"], 2)
+        self.assertGreater(res["segments"][1]["start"], 5.5)
+        self.assertIn("00:00:0", format_srt(res["segments"]))
+        self.assertTrue(format_vtt(res["segments"]).startswith("WEBVTT"))
+
+        # Pure silence skips model inference completely
+        fake_sil = _FakeWhisper()
+        sil_res = transcribe_with_vad(fake_sil, np.zeros(SR * 3, dtype=np.float32), vad_mode="energy")
+        self.assertEqual(fake_sil.calls, 0)
+        self.assertEqual(sil_res["text"], "")
+
+
+class TestOpenAICompatServer(unittest.TestCase):
+    """Weight-free end-to-end HTTP tests for server_whisper.py (/health, /v1/models, /v1/audio/*)."""
+
+    def test_endpoints_formats_vad_and_auth(self) -> None:
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        from server_whisper import WhisperHTTPServer
+
+        class _MockModel:
+            def transcribe(self, audio, language="auto", task="transcribe", pi0=True, max_tok=224):
+                txt = "translated text" if task == "translate" else "hello cuckoo"
+                return {
+                    "text": txt,
+                    "language": "en" if language == "auto" else language,
+                    "duration_s": 1.0,
+                    "segments": [{"start": 0.0, "end": 1.0, "text": txt}],
+                }
+
+        srv = WhisperHTTPServer(
+            ("127.0.0.1", 0),
+            model=_MockModel(),
+            backend_name="mock",
+            default_vad="off",
+            api_key="secret123",
+            max_upload_bytes=1024 * 1024,
+        )
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+
+        def _make_multipart(fields: dict[str, str], filename: str, data: bytes) -> tuple[str, bytes]:
+            bnd = "----CuckooBoundary777"
+            chunks: list[bytes] = []
+            for k, v in fields.items():
+                chunks.append(f"--{bnd}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8"))
+            chunks.append(
+                f"--{bnd}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n"
+                f"Content-Type: audio/wav\r\n\r\n".encode("utf-8") + data + b"\r\n"
+            )
+            chunks.append(f"--{bnd}--\r\n".encode("utf-8"))
+            return f"multipart/form-data; boundary={bnd}", b"".join(chunks)
+
+        try:
+            # 1. /health works without auth
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+                h = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(h["status"], "ok")
+                self.assertEqual(h["model"], "whisper-large-v3-cuckoo")
+
+            # 2. /v1/models rejects missing key, accepts Bearer key
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+            ctx.exception.close()
+
+            req_m = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/models",
+                headers={"Authorization": "Bearer secret123"},
+            )
+            with urllib.request.urlopen(req_m, timeout=5) as resp:
+                m = json.loads(resp.read().decode("utf-8"))
+                ids = [x["id"] for x in m["data"]]
+                self.assertIn("whisper-large-v3-cuckoo", ids)
+                self.assertIn("whisper-1", ids)
+
+            # Build real 1s silent 16k WAV in temp file
+            with tempfile.TemporaryDirectory() as td:
+                wp = Path(td) / "clip.wav"
+                _write_pcm16_wav(wp, np.zeros(16000, dtype=np.float32), sr=16000)
+                wav_bytes = wp.read_bytes()
+
+            # 3. POST /v1/audio/transcriptions (json, verbose_json, srt, vad=energy)
+            for fmt, extra, check in [
+                ("json", {}, lambda b: self.assertEqual(json.loads(b)["text"], "hello cuckoo")),
+                ("text", {}, lambda b: self.assertEqual(b.decode("utf-8").strip(), "hello cuckoo")),
+                ("srt", {}, lambda b: self.assertIn("00:00:00,000 --> 00:00:01,000", b.decode("utf-8"))),
+                ("vtt", {}, lambda b: self.assertTrue(b.decode("utf-8").startswith("WEBVTT"))),
+                ("verbose_json", {"language": "en"}, lambda b: self.assertEqual(json.loads(b)["segments"][0]["text"], "hello cuckoo")),
+                ("json", {"vad": "energy"}, lambda b: self.assertEqual(json.loads(b)["text"], "")),
+            ]:
+                ct, payload = _make_multipart({"model": "whisper-1", "response_format": fmt, **extra}, "clip.wav", wav_bytes)
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/audio/transcriptions",
+                    data=payload,
+                    headers={"Authorization": "Bearer secret123", "Content-Type": ct},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    check(resp.read())
+
+            # 4. POST /v1/audio/translations
+            ct, payload = _make_multipart({"model": "whisper-large-v3-cuckoo"}, "clip.wav", wav_bytes)
+            req_tr = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/audio/translations",
+                data=payload,
+                headers={"Authorization": "Bearer secret123", "Content-Type": ct},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_tr, timeout=5) as resp:
+                self.assertEqual(json.loads(resp.read())["text"], "translated text")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

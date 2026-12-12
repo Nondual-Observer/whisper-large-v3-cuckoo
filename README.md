@@ -2,7 +2,7 @@
 
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
-**[Русский README](README_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Hugging Face Weights](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[.sph Spec](docs/SPH_V30_WHISPER_SPEC.md)** · **[Datasets & Licenses](DATASETS_AND_LICENSES.md)**
+**[Русский README](README_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Hugging Face Weights](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[Cuckoo Collection](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)** · **[.sph Spec](docs/SPH_V30_WHISPER_SPEC.md)** · **[Datasets & Licenses](DATASETS_AND_LICENSES.md)**
 
 > **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Base model:** [openai/whisper-large-v3](https://huggingface.co/openai/whisper-large-v3) (Apache-2.0)  
 > **Weights:** [Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) (`whisper_large_v3_cuckoo.sph`)  
@@ -72,25 +72,30 @@ huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
 python3 verification/verify_repo_integrity.py
 python3 -m unittest discover -s tests -v
 
-# 3. Transcribe on GPU (auto-selects MLX Metal or CUDA C++17 / Triton)
-python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --srt sample.srt
+# 3. Transcribe on GPU (auto-selects MLX Metal or CUDA C++17 / Triton; add --vad auto for noisy/silent streams)
+python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --vad auto --srt sample.srt
 
-# 4. Reproduce Open ASR and FLEURS benchmarks
+# 4. Drop-in OpenAI-compatible HTTP server (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
+python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --port 8000 --vad auto
+curl -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
+  -F file=@sample.mp3 -F model=whisper-large-v3-cuckoo -F response_format=verbose_json
+
+# 5. Reproduce Open ASR and FLEURS benchmarks
 python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
 
-# 5. Build native C++17 CPU (and CUDA when nvcc is available)
+# 6. Build native C++17 CPU (and CUDA when nvcc is available)
 cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/cuckoo_build --parallel
 /tmp/cuckoo_build/cuckoo_whisper --self-test
 /tmp/cuckoo_build/cuckoo_whisper -m whisper_large_v3_cuckoo.sph -w sample.wav -l auto -t 4
 ```
 
-Add `--no-pi0` to run full 30-second encoder frames instead of skipping trailing silence in short clips.
+Pass `--vad auto` to filter long silence and broadband noise via Silero VAD when installed or the built-in spectral-energy detector, and pass `--no-pi0` to run full 30-second encoder frames on short clips. The HTTP server works with any OpenAI Python SDK client pointed at http://127.0.0.1:8000/v1.
 
 ## Repository Layout
 
 - `article/`: main release article ([EN](article/ARTICLE_EN.md), [RU](article/ARTICLE_RU.md)).
-- `run_whisper.py`, `eval.py`, and requirements files: unified CLI, Python API, and benchmark evaluator.
-- `engine/`: Metal/MLX (`metal_mlx/`), native CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), and pure C++17 CPU (`cpu_cpp/`) engines with `CMakeLists.txt`.
+- `run_whisper.py`, `server_whisper.py`, `eval.py`, and requirements files: unified CLI, Python API, OpenAI-compatible HTTP server, and benchmark evaluator.
+- `engine/`: Metal/MLX (`metal_mlx/`), native CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), pure C++17 CPU (`cpu_cpp/`), and voice activity detection (`vad.py`) with `CMakeLists.txt`.
 - `converter/`: container builder ([`convert_whisper_large_v3_to_sph.py`](converter/convert_whisper_large_v3_to_sph.py)).
 - `tests/`: standalone unit and math tests (`python3 -m unittest discover -s tests -v`).
 - `cards/`, `docs/`, `verification/`: EN/RU cards, [format specification](docs/SPH_V30_WHISPER_SPEC.md), metrics certificate, and integrity verifier.
