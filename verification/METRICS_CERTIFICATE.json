@@ -5455,5 +5455,35 @@
   "kernel_parity_cuda_triton": "[PASS] PyTorch/CUDA/Triton Whisper kernels verified: {'device': 'cuda', 'dtype': 'torch.float16', 'triton': True, 'k1280_r1280_m1': {'u4_diff': 0.000488, 'i8_diff': 0.000977}, 'k1280_r3840_m1': {'u4_diff': 0.000977, 'i8_diff': 0.000977}, 'k1280_r5120_m1': {'u4_diff': 0.000977, 'i8_diff': 0.000977}, 'k1280_r5186_m1': {'u4_diff': 0.000977, 'i8_diff': 0.000977}, 'k5120_r1280_m1': {'u4_diff': 0.000977, 'i8_diff': 0.000977}, 'k1280_r128_m131': {'u4_diff': 0.000977, 'i8_diff': 0.000244}, 'k5120_r64_m37': {'u4_diff': 0.001953, 'i8_diff': 4e-06}, 'fused': {'ln_fwht': 0.003906, 'gelu_fwht': 0.000977, 'embed_pos': 0.000244, 'self_attn_fwht': 0.000122, 'cross_attn_fwht': 3.1e-05}}",
   "kernel_parity_cpu_x86_avx2": "[PASS] Whisper CPU SIMD (AVX2+FMA): FWHT64=2.95695e-07 | GELU=3.97194e-07 | Q8_0=0.00684828 | Q4_LUT16=0.00759858 | FP16_MHA=2.99327e-05 | CHUNK_OK",
   "kernel_parity_cpu_arm64_neon_amx": "[PASS] Whisper CPU SIMD (ARM64-NEON+AMX): FWHT64=2.95695e-07 | GELU=4.76837e-07 | Q8_0=0.00381124 | Q4_LUT16=0.00532661 | FP16_MHA=2.99327e-05 | CHUNK_OK",
-  "kernel_parity_torch_cpu": "[PASS] PyTorch/CUDA/Triton Whisper kernels verified: {'device': 'cpu', 'dtype': 'torch.float32', 'triton': False, 'k1280_r1280_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r3840_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r5120_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r5186_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k5120_r1280_m1': {'u4_diff': 1e-06, 'i8_diff': 1e-06}, 'k1280_r128_m131': {'u4_diff': 1e-06, 'i8_diff': 1e-06}, 'k5120_r64_m37': {'u4_diff': 1e-06, 'i8_diff': 1e-06}}"
+  "kernel_parity_torch_cpu": "[PASS] PyTorch/CUDA/Triton Whisper kernels verified: {'device': 'cpu', 'dtype': 'torch.float32', 'triton': False, 'k1280_r1280_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r3840_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r5120_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k1280_r5186_m1': {'u4_diff': 0.0, 'i8_diff': 0.0}, 'k5120_r1280_m1': {'u4_diff': 1e-06, 'i8_diff': 1e-06}, 'k1280_r128_m131': {'u4_diff': 1e-06, 'i8_diff': 1e-06}, 'k5120_r64_m37': {'u4_diff': 1e-06, 'i8_diff': 1e-06}}",
+  "open_asr_v118_full_9splits": {
+    "suite": "Open ASR Leaderboard v1.18.2 (9 public splits, 100% coverage, beam=1, official EnglishTextNormalizer)",
+    "date_verified": "2026-12-12",
+    "engine_release": "v1.3.1",
+    "avg_wer_8_splits_pct": 7.96,
+    "avg_wer_9_splits_pct": 8.17,
+    "total_clips": 71274,
+    "total_audio_hours": 162.79,
+    "total_loops": 27,
+    "total_healthy_cutoffs": 0,
+    "cuda_vram_alloc_gb_range": [1.22, 1.29],
+    "combined_project_totals": {
+      "unique_full_splits": 19,
+      "unique_clips": 85521,
+      "audio_hours": 197.85,
+      "total_loops": 28,
+      "total_healthy_cutoffs": 0
+    },
+    "splits": [
+      {"split": "ami_cleaned", "n": 7805, "wer": 15.12, "del": 6.46, "ier": 1.60, "sub": 7.06, "loops": 1, "cuts": 0, "audio_h": 8.70, "rtfx": 12.14, "backend": "MLX M1 Max"},
+      {"split": "gigaspeech_cleaned", "n": 18757, "wer": 8.92, "del": 2.61, "ier": 1.95, "sub": 4.37, "loops": 8, "cuts": 0, "audio_h": 35.14, "rtfx": 21.26, "backend": "CUDA C++17 T4"},
+      {"split": "voxpopuli_cleaned_aa", "n": 628, "wer": 2.90, "del": 1.33, "ier": 0.49, "sub": 1.08, "loops": 0, "cuts": 0, "audio_h": 1.98, "rtfx": 27.91, "backend": "CUDA C++17 T4"},
+      {"split": "earnings22_cleaned_aa_chunked", "n": 341, "wer": 8.90, "del": 3.60, "ier": 1.18, "sub": 4.12, "loops": 0, "cuts": 0, "audio_h": 1.92, "rtfx": 27.19, "backend": "CUDA C++17 T4"},
+      {"split": "spgispeech", "n": 39341, "wer": 3.18, "del": 0.75, "ier": 1.15, "sub": 1.28, "loops": 14, "cuts": 0, "audio_h": 100.00, "rtfx": 25.25, "backend": "CUDA C++17 T4"},
+      {"split": "urgent2024", "n": 1000, "wer": 14.27, "del": 5.71, "ier": 2.32, "sub": 6.23, "loops": 0, "cuts": 0, "audio_h": 1.92, "rtfx": 23.80, "backend": "CUDA C++17 T4"},
+      {"split": "urgent2024_clean", "n": 1000, "wer": 6.23, "del": 2.52, "ier": 1.39, "sub": 2.32, "loops": 0, "cuts": 0, "audio_h": 1.92, "rtfx": 24.06, "backend": "CUDA C++17 T4"},
+      {"split": "monsoon_en_in", "n": 2102, "wer": 4.19, "del": 1.79, "ier": 0.77, "sub": 1.62, "loops": 4, "cuts": 0, "audio_h": 5.62, "rtfx": 27.25, "backend": "CUDA C++17 T4"},
+      {"split": "voice_code_bench", "n": 300, "wer": 9.86, "del": 5.14, "ier": 0.92, "sub": 3.79, "loops": 0, "cuts": 0, "audio_h": 5.59, "rtfx": 29.64, "backend": "CUDA C++17 T4"}
+    ]
+  }
 }

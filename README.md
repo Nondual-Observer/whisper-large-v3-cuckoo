@@ -51,6 +51,24 @@ Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognitio
 
 *Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking; zero ceiling cutoffs occurred across the entire suite. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`METRICS_CERTIFICATE.json`](verification/METRICS_CERTIFICATE.json).*
 
+## Open ASR Leaderboard v1.18.2 (9 Public Splits, 71,274 Clips, 162.8 Hours)
+
+| Open ASR Split (100%) | Samples | Audio (h) | Cuckoo WER ↓ | Loops | Speed (x RT) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| AMI-Cleaned | 7,805 | 8.70 | 15.12% | 1 | 12.1x (M1 Max) |
+| GigaSpeech-Cleaned | 18,757 | 35.14 | 8.92% | 8 | 21.3x (T4) |
+| VoxPopuli-Cleaned-AA | 628 | 1.98 | 2.90% | 0 | 27.9x (T4) |
+| Earnings-22-Cleaned-AA | 341 | 1.92 | 8.90% | 0 | 27.2x (T4) |
+| SPGISpeech | 39,341 | 100.00 | 3.18% | 14 | 25.3x (T4) |
+| URGENT 2024 (noisy) | 1,000 | 1.92 | 14.27% | 0 | 23.8x (T4) |
+| URGENT 2024 Clean | 1,000 | 1.92 | 6.23% | 0 | 24.1x (T4) |
+| Monsoon (Indian EN) | 2,102 | 5.62 | 4.19% | 4 | 27.3x (T4) |
+| VoiceCodeBench (35 – 123 s) | 300 | 5.59 | 9.86% | 0 | 29.6x (T4) |
+| **8-Split Short-Form Avg** | **70,974** | **157.20** | **7.96%** | **27** | **21.3 – 27.9x (T4)** |
+| **9-Split Overall Avg** | **71,274** | **162.79** | **8.17%** | **27** | **21.3 – 29.6x (T4)** |
+
+*Native CUDA C++17 on NVIDIA Tesla T4 (1.22 – 1.29 GB VRAM; AMI-Cleaned on Apple M1 Max MLX), greedy decoding (beam = 1) with official Open ASR English normalization and zero ceiling cutoffs. Across all 19 complete unique splits in both tables, total verified coverage reaches 85,521 clips (197.9 hours) with 0% ceiling cutoffs.*
+
 ## Weight File
 
 | File | Role | Exact Size | SHA-256 |

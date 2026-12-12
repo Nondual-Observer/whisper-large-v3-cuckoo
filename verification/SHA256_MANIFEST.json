@@ -1,6 +1,6 @@
 {
   "repository": "Nondual-Observer/whisper-large-v3-cuckoo",
-  "generated_utc": "2026-12-12T09:45:41Z",
+  "generated_utc": "2026-12-12T11:30:16Z",
   "artifact": {
     "filename": "whisper_large_v3_cuckoo.sph",
     "exact_bytes": 967932186,
@@ -12,8 +12,8 @@
     "CMakeLists.txt": "69c490713bc64c89c78db28e114e1c8ca86961d0eb6f06a3982317634a42c5a8",
     "DATASETS_AND_LICENSES.md": "366e988d63779616f46354200fe3fa0bffde731413eabc71051dd25bca9dd1e3",
     "LICENSE": "003e27a6a34905c009536acb89b0f1a368e9c17430c01515c4f2d7dcc14576da",
-    "README.md": "0d03b0942a15b82ad2ae173907095e8d0c25acdccbc7184098ab7d75d4da9015",
-    "README_RU.md": "4e9dd89cda9a7a442f9ea5c716d147fce9d4502aec287a3dcc933034066b715f",
+    "README.md": "7a64d1720d3492d97f3cb8b965b459ec55132a8cef2b8dda197a887bcd128657",
+    "README_RU.md": "48db840150e0d07218fac5573fbfe111dbfb1a86e4a5e4296ed40540b88ab0ee",
     "article/ARTICLE_EN.md": "1e6036abe1df4aad69198e9b56f7bb28bb84bc0b1b49a906a14e73e8fb5de5f1",
     "article/ARTICLE_RU.md": "6925b7007a6dc145b4e6a460b4278643ce3c6c61a4f6a942322f60bfc819fc47",
     "cards/card_whisper_cuckoo_01_specs_en.png": "30a8df244a0e125db039c5f422ee144cd81d2836993a97558899f81ecae685c6",
@@ -53,7 +53,7 @@
     "run_whisper.py": "be27b402d5fe681dc89f85d4a6c464918367c6cfe49d73eb83a58bb46381fafd",
     "server_whisper.py": "e58b7b40c9f3cd489382bdd5c72adcf1f50985109ae77ba97bc9b74fa5e70f93",
     "tests/test_whisper_cuckoo.py": "ed63331f13a6fed0efc6ef7605d5931f223dd992b3b15d4d5ecc9fbc4f1edc65",
-    "verification/METRICS_CERTIFICATE.json": "abefc290edd8c2c870431e16bc6863781367dd0b141729d1f70d7d77bc2e74e4",
+    "verification/METRICS_CERTIFICATE.json": "6d450aba42534b5da3e51360013acc1fb9305234121d83c2cfdc92d52ae3e533",
     "verification/verify_repo_integrity.py": "f8cb4848d16de4b53793d7d9e5a8fba6c25512ccb4aaca46ef6bccb07126267c"
   }
 }
