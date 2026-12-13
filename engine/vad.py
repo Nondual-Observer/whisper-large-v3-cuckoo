@@ -12,10 +12,11 @@ Supports:
 from __future__ import annotations
 
 import importlib.util
+import math
 import shutil
+import struct
 import subprocess
 import time
-import wave
 from pathlib import Path
 from typing import Any
 
@@ -25,25 +26,126 @@ SR = 16000
 _SILERO_CACHE: dict[str, Any] = {}
 
 
+def resample_1d_16k_np(pcm: np.ndarray, orig_sr: int, target_sr: int = SR) -> np.ndarray:
+    """Anti-aliased resampler to 16 kHz (polyphase FIR if scipy is available, else exact FFT low-pass)."""
+    osr = int(orig_sr)
+    tsr = int(target_sr)
+    if osr < 1000 or osr > 768000:
+        raise ValueError(f"Unsupported sample rate {orig_sr} Hz (expected 1000..768000 Hz)")
+    if osr == tsr or pcm.size == 0:
+        return np.ascontiguousarray(pcm, dtype=np.float32)
+    est_out = float(pcm.shape[0]) * float(tsr) / float(osr)
+    if not math.isfinite(est_out) or est_out > float(1 << 29):
+        raise ValueError("Resampled audio length exceeds maximum supported duration")
+    try:
+        from scipy.signal import resample_poly
+
+        g = math.gcd(osr, tsr)
+        return np.ascontiguousarray(resample_poly(pcm, tsr // g, osr // g), dtype=np.float32)
+    except Exception:
+        n_out = max(1, int(round(est_out)))
+        spec = np.fft.rfft(pcm.astype(np.float64))
+        spec_out = np.zeros(n_out // 2 + 1, dtype=np.complex128)
+        k_copy = min(spec.shape[0], spec_out.shape[0])
+        spec_out[:k_copy] = spec[:k_copy]
+        out = np.fft.irfft(spec_out, n=n_out) * (float(n_out) / float(pcm.shape[0]))
+        return np.ascontiguousarray(out, dtype=np.float32)
+
+
+def read_riff_wav_any_np(path: Path) -> tuple[np.ndarray, int] | None:
+    """Zero-dependency RIFF/WAVE reader supporting 8/16/24/32-bit PCM, 32/64-bit IEEE float, and WAVE_FORMAT_EXTENSIBLE."""
+    data = path.read_bytes()
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    pos = 12
+    fmt_tag = channels = sr = bits = 0
+    pcm_bytes: bytes | None = None
+    while pos + 8 <= len(data):
+        cid = data[pos : pos + 4]
+        csz = struct.unpack_from("<I", data, pos + 4)[0]
+        body = data[pos + 8 : min(len(data), pos + 8 + csz)]
+        if cid == b"fmt " and len(body) >= 16:
+            fmt_tag, channels, sr, _, _, bits = struct.unpack_from("<HHIIHH", body, 0)
+            if fmt_tag == 0xFFFE and len(body) >= 26:
+                fmt_tag = struct.unpack_from("<H", body, 24)[0]
+        elif cid == b"data":
+            if pcm_bytes is None:
+                pcm_bytes = body
+        pos += 8 + csz + (csz & 1)
+    if pcm_bytes is None:
+        return None
+    if channels <= 0 or channels > 64 or sr < 1000 or sr > 768000:
+        raise ValueError(
+            f"Unsupported WAV header: channels={channels}, sample_rate={sr} Hz (expected 1..64 ch, 1000..768000 Hz)"
+        )
+    if fmt_tag == 1:
+        if bits == 16:
+            nb = (len(pcm_bytes) // 2) * 2
+            arr = np.frombuffer(pcm_bytes[:nb], dtype="<i2").astype(np.float32) / 32768.0
+        elif bits == 24:
+            n_samp = len(pcm_bytes) // 3
+            b = np.frombuffer(pcm_bytes[: n_samp * 3], dtype=np.uint8).reshape(n_samp, 3)
+            i32 = b[:, 0].astype(np.int32) | (b[:, 1].astype(np.int32) << 8) | (b[:, 2].astype(np.int32) << 16)
+            i32 = np.where(i32 & 0x800000, i32 - 0x1000000, i32)
+            arr = i32.astype(np.float32) / 8388608.0
+        elif bits == 32:
+            nb = (len(pcm_bytes) // 4) * 4
+            arr = np.frombuffer(pcm_bytes[:nb], dtype="<i4").astype(np.float32) / 2147483648.0
+        elif bits == 8:
+            arr = (np.frombuffer(pcm_bytes, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        else:
+            return None
+    elif fmt_tag == 3:
+        if bits == 32:
+            nb = (len(pcm_bytes) // 4) * 4
+            arr = np.frombuffer(pcm_bytes[:nb], dtype="<f4").astype(np.float32, copy=True)
+        elif bits == 64:
+            nb = (len(pcm_bytes) // 8) * 8
+            arr = np.frombuffer(pcm_bytes[:nb], dtype="<f8").astype(np.float32)
+        else:
+            return None
+    else:
+        return None
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if channels > 1:
+        n_frames = arr.shape[0] // channels
+        arr = arr[: n_frames * channels].reshape(n_frames, channels).mean(axis=1)
+    return arr, sr
+
+
 def decode_audio_16k(audio_input: str | Path | np.ndarray) -> np.ndarray:
-    """Decode any audio file or ndarray into 16 kHz mono float32 samples in [-1, 1]."""
+    """Decode any audio file (.wav, .flac, .ogg, .mp3, .m4a, .mp4) or ndarray into 16 kHz mono float32."""
     if isinstance(audio_input, np.ndarray):
-        arr = np.asarray(audio_input, dtype=np.float32)
-        if arr.ndim > 1:
-            arr = arr.mean(axis=-1, dtype=np.float32)
-        return np.ascontiguousarray(arr, dtype=np.float32)
+        arr = np.nan_to_num(np.asarray(audio_input, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        if arr.ndim == 2:
+            arr = arr.mean(axis=1, dtype=np.float32) if arr.shape[1] <= 8 else arr.mean(axis=0, dtype=np.float32)
+        elif arr.ndim > 2:
+            arr = arr.mean(axis=-1, dtype=np.float32).reshape(-1)
+        return np.ascontiguousarray(arr.reshape(-1), dtype=np.float32)
 
     p = Path(audio_input)
-    if not p.exists():
+    if not p.is_file():
         raise FileNotFoundError(f"Audio file not found: {p}")
 
-    # Fast native path for standard 16 kHz mono PCM16 WAV (zero subprocess overhead)
+    # Zero-dependency native RIFF/WAVE path (any bit depth, channel count, or sample rate)
     if p.suffix.lower() == ".wav":
+        parsed = read_riff_wav_any_np(p)
+        if parsed is not None:
+            pcm, sr = parsed
+            out = resample_1d_16k_np(pcm, sr, SR)
+            return np.ascontiguousarray(np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float32)
+
+    if importlib.util.find_spec("soundfile") is not None:
         try:
-            with wave.open(str(p), "rb") as wf:
-                if wf.getframerate() == SR and wf.getnchannels() == 1 and wf.getsampwidth() == 2:
-                    raw = wf.readframes(wf.getnframes())
-                    return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            import soundfile as sf
+
+            data, sr = sf.read(str(p), dtype="float32", always_2d=False)
+            if data.ndim > 1:
+                data = data.mean(axis=-1, dtype=np.float32)
+            out = resample_1d_16k_np(data, int(sr), SR)
+            return np.ascontiguousarray(np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0), dtype=np.float32)
+        except ValueError:
+            raise
         except Exception:
             pass
 
@@ -51,27 +153,14 @@ def decode_audio_16k(audio_input: str | Path | np.ndarray) -> np.ndarray:
     if ffmpeg:
         cmd = [
             ffmpeg, "-nostdin", "-threads", "0", "-i", str(p),
-            "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SR), "-",
+            "-t", "14400", "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SR), "-",
         ]
         proc = subprocess.run(cmd, capture_output=True, check=False)
-        if proc.returncode == 0 and proc.stdout:
-            return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg failed on {p}: {proc.stderr.decode('utf-8', errors='replace')}")
+        return np.ascontiguousarray(np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0)
 
-    # Fallback via soundfile + linear resample when ffmpeg is absent
-    if importlib.util.find_spec("soundfile") is not None:
-        import soundfile as sf
-
-        data, sr = sf.read(str(p), dtype="float32", always_2d=False)
-        if data.ndim > 1:
-            data = data.mean(axis=-1, dtype=np.float32)
-        if sr != SR and len(data) > 1:
-            new_len = max(1, int(round(len(data) * (SR / float(sr)))))
-            xp = np.linspace(0.0, 1.0, len(data), dtype=np.float64)
-            x = np.linspace(0.0, 1.0, new_len, dtype=np.float64)
-            data = np.interp(x, xp, data).astype(np.float32)
-        return np.ascontiguousarray(data, dtype=np.float32)
-
-    raise RuntimeError(f"Unable to decode {p}: install ffmpeg or soundfile")
+    raise RuntimeError(f"Unable to decode {p}: install ffmpeg (for mp3/m4a/mp4) or soundfile (for flac/ogg)")
 
 
 def _detect_silero(
@@ -383,23 +472,25 @@ def _fmt_ts(sec: float, sep: str) -> str:
 
 def format_srt(segments: list[dict[str, Any]]) -> str:
     blocks = []
-    for idx, seg in enumerate(segments, 1):
+    idx = 1
+    for seg in segments:
         txt = str(seg.get("text", "")).strip()
         if not txt:
             continue
         s = _fmt_ts(float(seg.get("start", 0.0)), ",")
         e = _fmt_ts(float(seg.get("end", 0.0)), ",")
-        blocks.append(f"{idx}\n{s} --> {e}\n{txt}\n")
-    return "\n".join(blocks)
+        blocks.append(f"{idx}\n{s} --> {e}\n{txt}")
+        idx += 1
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
 def format_vtt(segments: list[dict[str, Any]]) -> str:
-    blocks = ["WEBVTT\n"]
+    blocks = ["WEBVTT"]
     for seg in segments:
         txt = str(seg.get("text", "")).strip()
         if not txt:
             continue
         s = _fmt_ts(float(seg.get("start", 0.0)), ".")
         e = _fmt_ts(float(seg.get("end", 0.0)), ".")
-        blocks.append(f"{s} --> {e}\n{txt}\n")
-    return "\n".join(blocks)
+        blocks.append(f"{s} --> {e}\n{txt}")
+    return "\n\n".join(blocks) + "\n"

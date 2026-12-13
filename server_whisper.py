@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from engine.vad import format_srt, format_vtt, transcribe_with_vad
-from run_whisper import load_whisper
+from run_whisper import load_whisper, normalize_language
 
 MODEL_IDS = ("whisper-large-v3-cuckoo", "whisper-1")
 
@@ -209,6 +209,9 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
             return
 
         body = self.rfile.read(content_len)
+        if len(body) < content_len:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, "Incomplete request body")
+            return
         try:
             fields, files = parse_multipart_form(self.headers.get("Content-Type", ""), body)
         except ValueError as exc:
@@ -225,7 +228,13 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
             return
 
         task = "translate" if path.endswith("/translations") else "transcribe"
-        lang = (fields.get("language") or "auto").strip() or "auto"
+        lang_raw = (fields.get("language") or "auto").strip() or "auto"
+        try:
+            lang_norm = normalize_language(lang_raw)
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            return
+        lang = lang_norm if lang_norm is not None else "auto"
         resp_fmt = (fields.get("response_format") or "json").strip().lower()
         if resp_fmt not in ("json", "text", "srt", "vtt", "verbose_json"):
             self._send_error_json(HTTPStatus.BAD_REQUEST, f"Unsupported response_format: {resp_fmt}")
@@ -252,6 +261,9 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
                     pi0=use_pi0,
                     max_tok=self.server.max_tokens,
                 )
+        except ValueError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, f"Invalid input: {exc}")
+            return
         except Exception as exc:
             self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc), "server_error")
             return
@@ -303,8 +315,10 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
 def main() -> None:
     ap = argparse.ArgumentParser(description="OpenAI-compatible HTTP API server for Whisper-Large-v3 Cuckoo")
     ap.add_argument("--sph", default=None, help="Path to whisper_large_v3_cuckoo.sph")
-    ap.add_argument("--backend", choices=["auto", "mlx", "cuda", "cuda_triton"], default="auto")
+    ap.add_argument("--backend", choices=["auto", "mlx", "cuda", "cuda_triton", "cpu"], default="auto")
     ap.add_argument("--device", default=None, help="CUDA/PyTorch device (e.g. 'cuda', 'cuda:0', 'cpu')")
+    ap.add_argument("--threads", "-t", type=int, default=0, help="CPU thread count when --backend cpu is used")
+    ap.add_argument("--cpu-bin", default=None, help="Optional compiled C++ CPU binary path")
     ap.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     ap.add_argument("--vad", choices=["off", "auto", "energy", "silero"], default="off", help="Default VAD mode")
@@ -313,7 +327,9 @@ def main() -> None:
     ap.add_argument("--api-key", default=os.environ.get("CUCKOO_API_KEY"), help="Optional Bearer token")
     args = ap.parse_args()
 
-    model = load_whisper(args.sph, backend=args.backend, device=args.device)
+    if args.max_tokens < 1 or args.max_tokens > 448:
+        ap.error("--max-tokens must be in 1..448")
+    model = load_whisper(args.sph, backend=args.backend, device=args.device, threads=args.threads, cpu_bin=args.cpu_bin)
     srv = WhisperHTTPServer(
         (args.host, args.port),
         model=model,

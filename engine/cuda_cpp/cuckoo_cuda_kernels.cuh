@@ -9,7 +9,7 @@
  *        Coalesced 128B warp loads (`uint32_t` per lane = 4 groups in Q4 / 2 groups in Q8),
  *        shared-memory input vector reuse across 8 warps/block, constant-cache LUT16, FP32 accum.
  *   3. Fused LayerNorm+FWHT64, Bias+GELU+FWHT64, U4 TokenEmbed+Pos, Fused SelfAttn+KV+FWHT64,
- *        and Split-KV Flash-Decoding CrossAttn+FWHT64 — captured in CUDA Graph for zero CPU overhead.
+ *        and Split-KV Flash-Decoding CrossAttn+FWHT64 -- captured in CUDA Graph for zero CPU overhead.
  *   4. GPU Hann STFT + 128-Mel (`< 0.3 ms`), im2col Conv1d, and head-strided Encoder Softmax.
  */
 #pragma once

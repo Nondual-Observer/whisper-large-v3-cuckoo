@@ -55,15 +55,30 @@ int main(int argc, char **argv) {
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
         else if (a == "--self-test") do_test = true;
         else if ((a == "-m" || a == "--sph") && need()) sph_path = argv[++i];
-        else if ((a == "-w" || a == "--audio") && need()) wav_path = argv[++i];
+        else if ((a == "-w" || a == "--wav" || a == "--audio") && need()) wav_path = argv[++i];
         else if ((a == "-l" || a == "--lang") && need()) lang = argv[++i];
         else if (a == "--task" && need()) task = argv[++i];
         else if ((a == "-d" || a == "--device") && need()) {
             std::string dv = argv[++i];
             if (dv.rfind("cuda:", 0) == 0) dv = dv.substr(5);
-            if (dv != "cuda" && dv != "auto") device_id = std::atoi(dv.c_str());
+            if (dv != "cuda" && dv != "auto") {
+                char *ep = nullptr;
+                long v = std::strtol(dv.c_str(), &ep, 10);
+                if (!*dv.c_str() || ep == dv.c_str() || *ep != '\0' || v < 0 || v > 63) {
+                    std::fprintf(stderr, "[ERROR] Invalid --device (expected 0..63)\n");
+                    return 1;
+                }
+                device_id = int(v);
+            }
         } else if (a == "--max-tokens" && need()) {
-            max_tokens = std::atoi(argv[++i]);
+            const char *s = argv[++i];
+            char *ep = nullptr;
+            long v = std::strtol(s, &ep, 10);
+            if (!*s || ep == s || *ep != '\0' || v < 1 || v > 448) {
+                std::fprintf(stderr, "[ERROR] Invalid --max-tokens (expected 1..448)\n");
+                return 1;
+            }
+            max_tokens = int(v);
         } else if (a == "--no-pi0") pi0 = false;
         else if (a == "--experimental-silence-split") exp_split = true;
         else if (a == "--out" && need()) out_path = argv[++i];

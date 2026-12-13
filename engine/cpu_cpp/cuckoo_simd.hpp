@@ -22,6 +22,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -38,6 +39,8 @@
 #  define CUCKOO_SIMD_AVX2 1
 #elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #  include <intrin.h>
+#elif defined(__SSE2__) || defined(__x86_64__) || defined(_M_X64)
+#  include <emmintrin.h>
 #elif defined(__ARM_NEON) || defined(__aarch64__)
 #  include <arm_neon.h>
 #  define CUCKOO_SIMD_NEON 1
@@ -169,6 +172,7 @@ public:
         }
         struct Ctx { Fn *f; int total; int active; };
         Ctx ctx{ &fn, total, active };
+        worker_err_ = nullptr;
         trampoline_.store([](void *p, int tid) {
             auto *c = static_cast<Ctx *>(p);
             if (tid >= c->active) return;
@@ -183,12 +187,19 @@ public:
             std::lock_guard<std::mutex> lk(mu_);
             cv_.notify_all();
         }
-        trampoline_.load(std::memory_order_relaxed)(&ctx, 0);
+        std::exception_ptr main_err;
+        try {
+            trampoline_.load(std::memory_order_relaxed)(&ctx, 0);
+        } catch (...) {
+            main_err = std::current_exception();
+        }
         int spins = 0;
         while (pending_.load(std::memory_order_acquire) > 0) {
             if (++spins < 4096) cpu_relax_hint();
             else std::this_thread::yield();
         }
+        if (main_err) std::rethrow_exception(main_err);
+        if (worker_err_) std::rethrow_exception(worker_err_);
     }
 
 private:
@@ -216,7 +227,12 @@ private:
             seen = g;
             auto tr = trampoline_.load(std::memory_order_relaxed);
             void *cp = ctx_ptr_.load(std::memory_order_relaxed);
-            tr(cp, tid);
+            try {
+                tr(cp, tid);
+            } catch (...) {
+                std::lock_guard<std::mutex> elk(err_mu_);
+                if (!worker_err_) worker_err_ = std::current_exception();
+            }
             pending_.fetch_sub(1, std::memory_order_release);
         }
     }
@@ -224,6 +240,8 @@ private:
     int n_ = 1;
     std::vector<std::thread> workers_;
     std::mutex mu_;
+    std::mutex err_mu_;
+    std::exception_ptr worker_err_;
     std::condition_variable cv_;
     std::atomic<bool> stop_{false};
     std::atomic<int> spin_limit_{200000};
@@ -400,7 +418,7 @@ inline float quantize_block64_lin_simd(const float *xb, int8_t *q_out, uint8_t *
     m128 = _mm_max_ps(m128, _mm_movehl_ps(m128, m128));
     m128 = _mm_max_ss(m128, _mm_movehdup_ps(m128));
     float amax = _mm_cvtss_f32(m128);
-    if (amax <= 1e-8f) {
+    if (!(amax > 1e-8f) || !std::isfinite(amax)) {
         std::memset(q_out, 0, 64);
         if (aq_out) std::memset(aq_out, 0, 64);
         return 0.0f;
@@ -436,7 +454,7 @@ inline float quantize_block64_lin_simd(const float *xb, int8_t *q_out, uint8_t *
         m3 = vmaxq_f32(m3, vabsq_f32(vld1q_f32(xb + i + 12)));
     }
     float amax = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
-    if (amax <= 1e-8f) {
+    if (!(amax > 1e-8f) || !std::isfinite(amax)) {
         std::memset(q_out, 0, 64);
         return 0.0f;
     }
@@ -454,11 +472,13 @@ inline float quantize_block64_lin_simd(const float *xb, int8_t *q_out, uint8_t *
     return amax;
 #else
     float amax = 0.0f;
+    bool non_finite = false;
     for (int i = 0; i < 64; ++i) {
+        if (!std::isfinite(xb[i])) { non_finite = true; break; }
         float a = std::fabs(xb[i]);
         if (a > amax) amax = a;
     }
-    if (amax <= 1e-8f) {
+    if (non_finite || !(amax > 1e-8f)) {
         std::memset(q_out, 0, 64);
         if (aq_out) std::memset(aq_out, 0, 64);
         return 0.0f;
@@ -507,7 +527,7 @@ inline void quantize_act_q8_eo_range(const float *X, int m0, int m1, int C, ActQ
             m128 = _mm_max_ps(m128, _mm_movehl_ps(m128, m128));
             m128 = _mm_max_ss(m128, _mm_movehdup_ps(m128));
             float amax = _mm_cvtss_f32(m128);
-            if (amax <= 1e-8f) {
+            if (!(amax > 1e-8f) || !std::isfinite(amax)) {
                 dm[b].scale = 0.0f;
                 std::memset(dm[b].even, 0, 32);
                 std::memset(dm[b].odd, 0, 32);
@@ -552,7 +572,7 @@ inline void quantize_act_q8_eo_range(const float *X, int m0, int m1, int C, ActQ
                 mx3 = vmaxq_f32(mx3, vabsq_f32(vld1q_f32(xb + i + 12)));
             }
             float amax = vmaxvq_f32(vmaxq_f32(vmaxq_f32(mx0, mx1), vmaxq_f32(mx2, mx3)));
-            if (amax <= 1e-8f) {
+            if (!(amax > 1e-8f) || !std::isfinite(amax)) {
                 dm[b].scale = 0.0f;
                 std::memset(dm[b].even, 0, 32);
                 std::memset(dm[b].odd, 0, 32);
@@ -584,12 +604,20 @@ inline void quantize_act_q8_eo_range(const float *X, int m0, int m1, int C, ActQ
         for (int b = 0; b < nb; ++b) {
             const float *xb = xm + b * 64;
             float amax = 0.0f;
+            bool non_finite = false;
             for (int i = 0; i < 64; ++i) {
+                if (!std::isfinite(xb[i])) { non_finite = true; break; }
                 float a = std::fabs(xb[i]);
                 if (a > amax) amax = a;
             }
-            float inv = (amax > 1e-8f) ? (127.0f / amax) : 0.0f;
-            dm[b].scale = (amax > 1e-8f) ? (amax * SCALE_EO) : 0.0f;
+            if (non_finite || !(amax > 1e-8f)) {
+                dm[b].scale = 0.0f;
+                std::memset(dm[b].even, 0, 32);
+                std::memset(dm[b].odd, 0, 32);
+                continue;
+            }
+            float inv = 127.0f / amax;
+            dm[b].scale = amax * SCALE_EO;
             for (int k = 0; k < 32; ++k) {
                 int ve = std::max(-127, std::min(127, int(std::lrintf(xb[2 * k]     * inv))));
                 int vo = std::max(-127, std::min(127, int(std::lrintf(xb[2 * k + 1] * inv))));
@@ -1572,10 +1600,10 @@ inline void gemm_q4_lut16_slice_simd(
                 uint16_t s_u16;
                 std::memcpy(&s_u16, bp + 32, 2);
                 sc_b[q] = fp16_to_f32(s_u16);
-                uint8x16_t r0 = vld1q_u8(bp + 0), r1v = vld1q_u8(bp + 16);
-                vst1q_s8(dst_b + q * 64 +  0, vqtbl1q_s8(tbl, vandq_u8(r0, mask0f)));
+                uint8x16_t r0v = vld1q_u8(bp + 0), r1v = vld1q_u8(bp + 16);
+                vst1q_s8(dst_b + q * 64 +  0, vqtbl1q_s8(tbl, vandq_u8(r0v, mask0f)));
                 vst1q_s8(dst_b + q * 64 + 16, vqtbl1q_s8(tbl, vandq_u8(r1v, mask0f)));
-                vst1q_s8(dst_b + q * 64 + 32, vqtbl1q_s8(tbl, vshrq_n_u8(r0, 4)));
+                vst1q_s8(dst_b + q * 64 + 32, vqtbl1q_s8(tbl, vshrq_n_u8(r0v, 4)));
                 vst1q_s8(dst_b + q * 64 + 48, vqtbl1q_s8(tbl, vshrq_n_u8(r1v, 4)));
             }
         }
@@ -1907,12 +1935,16 @@ inline void dequant_row(const TensorView &W, int row, float *out, const QuantTab
         return;
     }
     if (W.dtype == TensorDType::F32) {
-        std::memcpy(out, reinterpret_cast<const float *>(W.ptr) + size_t(row) * C, sizeof(float) * C);
+        std::memcpy(out, W.ptr + size_t(row) * size_t(C) * sizeof(float), sizeof(float) * size_t(C));
         return;
     }
     if (W.dtype == TensorDType::F16) {
-        const uint16_t *p = reinterpret_cast<const uint16_t *>(W.ptr) + size_t(row) * C;
-        for (int c = 0; c < C; ++c) out[c] = fp16_to_f32(p[c]);
+        const uint8_t *p = W.ptr + size_t(row) * size_t(C) * sizeof(uint16_t);
+        for (int c = 0; c < C; ++c) {
+            uint16_t h16 = 0;
+            std::memcpy(&h16, p + size_t(c) * 2, 2);
+            out[c] = fp16_to_f32(h16);
+        }
         return;
     }
     const int nb = C / 64;
@@ -2418,6 +2450,10 @@ inline void linear_multi_q_forward_bias(
             }
         });
         return;
+#else
+        (void)has_q4;
+        (void)has_q8;
+        (void)offsets;
 #endif
     }
     for (int t = 0; t < n_targets; ++t) {

@@ -445,17 +445,29 @@ inline std::string format_result_json(const DecodeResult &r, const std::string &
     return oss.str();
 }
 
-/** Read 16kHz mono WAV (PCM16 or IEEE Float32); supports arbitrary RIFF chunk order. */
+/**
+ * Universal zero-dependency RIFF/WAVE reader & anti-aliased windowed-sinc resampler:
+ *   - Supports PCM 8/16/24/32-bit, IEEE float 32/64-bit, and WAVE_FORMAT_EXTENSIBLE (0xFFFE)
+ *   - Supports arbitrary RIFF chunk ordering (including `data` before `fmt `)
+ *   - Supports 1..64 channels (downmixed to mono) and 1000..768000 Hz sample rates (resampled to 16 kHz)
+ *   - Enforces <= 2^29 output sample OOM guard and NaN/Inf sample sanitization.
+ */
 inline bool read_wav_16k_mono(const std::string &wav_path, std::vector<float> &samples, std::string &err) {
-    std::ifstream f(wav_path, std::ios::binary);
-    if (!f) { err = "Failed to open wav: " + wav_path; return false; }
-    f.seekg(0, std::ios::end);
+    auto rd_u16 = [](const uint8_t *p) -> uint16_t { return uint16_t(p[0]) | (uint16_t(p[1]) << 8); };
+    auto rd_u32 = [](const uint8_t *p) -> uint32_t {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    };
+    std::ifstream f(wav_path, std::ios::binary | std::ios::ate);
+    if (!f) { err = "Failed to open WAV: " + wav_path; return false; }
     std::streamoff raw_sz = f.tellg();
-    if (raw_sz < 44) { err = "Truncated or unreadable WAV file: " + wav_path; return false; }
+    if (raw_sz < 44 || raw_sz > std::streamoff(1ULL << 31)) {
+        err = "Truncated or unreadable WAV file: " + wav_path;
+        return false;
+    }
     size_t sz = static_cast<size_t>(raw_sz);
     f.seekg(0, std::ios::beg);
     std::vector<uint8_t> buf(sz);
-    if (!f.read(reinterpret_cast<char *>(buf.data()), std::streamsize(sz))) {
+    if (!f.read(reinterpret_cast<char *>(buf.data()), std::streamsize(sz)) || size_t(f.gcount()) != sz) {
         err = "Failed reading WAV data: " + wav_path;
         return false;
     }
@@ -463,47 +475,100 @@ inline bool read_wav_16k_mono(const std::string &wav_path, std::vector<float> &s
         err = "Not a RIFF WAVE file: " + wav_path;
         return false;
     }
+    uint16_t fmt = 0, ch = 0, bits = 0;
+    uint32_t sr = 0;
+    const uint8_t *data_ptr = nullptr;
+    size_t data_sz = 0;
     size_t pos = 12;
-    uint16_t audio_fmt = 1, n_ch = 1, bits_per_sample = 16;
-    uint32_t sample_rate = 16000;
-    const uint8_t *pcm_ptr = nullptr;
-    size_t pcm_bytes = 0;
     while (pos + 8 <= sz) {
-        uint32_t csz = 0;
-        std::memcpy(&csz, buf.data() + pos + 4, 4);
-        if (std::memcmp(buf.data() + pos, "fmt ", 4) == 0 && pos + 24 <= sz) {
-            std::memcpy(&audio_fmt, buf.data() + pos + 8, 2);
-            std::memcpy(&n_ch, buf.data() + pos + 10, 2);
-            std::memcpy(&sample_rate, buf.data() + pos + 12, 4);
-            std::memcpy(&bits_per_sample, buf.data() + pos + 22, 2);
-        } else if (std::memcmp(buf.data() + pos, "data", 4) == 0) {
-            pcm_ptr = buf.data() + pos + 8;
-            pcm_bytes = std::min(size_t(csz), sz - pos - 8);
-            break;
+        uint32_t csz = rd_u32(buf.data() + pos + 4);
+        size_t avail = std::min<size_t>(size_t(csz), sz - (pos + 8));
+        if (std::memcmp(buf.data() + pos, "fmt ", 4) == 0 && avail >= 16) {
+            fmt = rd_u16(buf.data() + pos + 8);
+            ch = rd_u16(buf.data() + pos + 10);
+            sr = rd_u32(buf.data() + pos + 12);
+            bits = rd_u16(buf.data() + pos + 22);
+            if (fmt == 0xFFFE && avail >= 26) fmt = rd_u16(buf.data() + pos + 8 + 24);
+        } else if (std::memcmp(buf.data() + pos, "data", 4) == 0 && !data_ptr) {
+            data_ptr = buf.data() + pos + 8;
+            data_sz = avail;
         }
-        size_t step = 8ULL + size_t(csz) + (csz & 1u);
+        size_t step = 8ULL + size_t(csz) + size_t(csz & 1u);
         if (step > sz - pos) break;
         pos += step;
     }
-    if (!pcm_ptr || sample_rate != 16000 || n_ch != 1 || (audio_fmt != 1 && audio_fmt != 3)) {
-        err = "WAV must be 16kHz mono PCM16 or IEEE Float32 (use ffmpeg to convert)";
+    if (!data_ptr || ch == 0 || ch > 64 || sr < 1000 || sr > 768000 || (fmt != 1 && fmt != 3)) {
+        err = "Unsupported WAV format (expected PCM8/16/24/32 or IEEE float32/64, 1..64 ch, 1..768 kHz)";
         return false;
     }
-    if (audio_fmt == 1 && bits_per_sample == 16) {
-        size_t n = pcm_bytes / 2;
-        samples.resize(n);
-        const int16_t *p = reinterpret_cast<const int16_t *>(pcm_ptr);
-        for (size_t i = 0; i < n; ++i) samples[i] = float(p[i]) / 32768.0f;
+    size_t bps = bits / 8;
+    if (bps == 0) { err = "Invalid WAV bit depth"; return false; }
+    size_t frames = data_sz / (bps * size_t(ch));
+    if (frames == 0) { samples.clear(); return true; }
+    std::vector<float> mono(frames, 0.0f);
+    for (size_t i = 0; i < frames; ++i) {
+        double acc = 0.0;
+        for (uint16_t c = 0; c < ch; ++c) {
+            const uint8_t *s = data_ptr + (i * size_t(ch) + size_t(c)) * bps;
+            if (fmt == 3 && bits == 32) {
+                float v = 0.0f;
+                std::memcpy(&v, s, 4);
+                acc += std::isfinite(v) ? double(v) : 0.0;
+            } else if (fmt == 3 && bits == 64) {
+                double v = 0.0;
+                std::memcpy(&v, s, 8);
+                acc += std::isfinite(v) ? v : 0.0;
+            } else if (fmt == 1 && bits == 16) {
+                int16_t v = int16_t(rd_u16(s));
+                acc += double(v) / 32768.0;
+            } else if (fmt == 1 && bits == 24) {
+                uint32_t u = uint32_t(s[0]) | (uint32_t(s[1]) << 8) | (uint32_t(s[2]) << 16);
+                if (u & 0x800000u) u |= 0xFF000000u;
+                acc += double(int32_t(u)) / 8388608.0;
+            } else if (fmt == 1 && bits == 32) {
+                int32_t v = int32_t(rd_u32(s));
+                acc += double(v) / 2147483648.0;
+            } else if (fmt == 1 && bits == 8) {
+                acc += (double(s[0]) - 128.0) / 128.0;
+            } else {
+                err = "Unsupported WAV sample depth";
+                return false;
+            }
+        }
+        float mv = float(acc / double(ch));
+        mono[i] = std::isfinite(mv) ? mv : 0.0f;
+    }
+    if (sr == 16000) {
+        samples = std::move(mono);
         return true;
     }
-    if (audio_fmt == 3 && bits_per_sample == 32) {
-        size_t n = pcm_bytes / 4;
-        samples.resize(n);
-        std::memcpy(samples.data(), pcm_ptr, n * sizeof(float));
-        return true;
+    double est_n = double(frames) * 16000.0 / double(sr);
+    if (!(est_n >= 0.0) || est_n > double(1ULL << 29)) {
+        err = "Resampled WAV length out of bounds";
+        return false;
     }
-    err = "Unsupported WAV sample depth (expected 16-bit PCM or 32-bit float)";
-    return false;
+    size_t out_n = std::max<size_t>(1, size_t(std::llround(est_n)));
+    samples.resize(out_n);
+    const double ratio = double(sr) / 16000.0;
+    const double cutoff = std::min(1.0, 16000.0 / double(sr));
+    constexpr int taps = 16;
+    constexpr double kPi = 3.14159265358979323846;
+    for (size_t i = 0; i < out_n; ++i) {
+        double src = double(i) * ratio;
+        int64_t center = int64_t(std::floor(src));
+        double sum = 0.0, wsum = 0.0;
+        for (int k = -taps + 1; k <= taps; ++k) {
+            int64_t idx = std::clamp<int64_t>(center + k, 0, int64_t(frames) - 1);
+            double x = (double(center + k) - src) * cutoff;
+            double sinc = (std::abs(x) < 1e-9) ? 1.0 : std::sin(kPi * x) / (kPi * x);
+            double win = 0.5 * (1.0 + std::cos(kPi * (double(center + k) - src) / double(taps)));
+            double w = sinc * win * cutoff;
+            sum += double(mono[size_t(idx)]) * w;
+            wsum += w;
+        }
+        samples[i] = float(wsum != 0.0 ? (sum / wsum) : 0.0);
+    }
+    return true;
 }
 
 inline std::vector<std::pair<size_t, size_t>> split_audio_smart_30s(const std::vector<float> &wav) {
@@ -954,9 +1019,9 @@ public:
         fd_ = ::open(sph_path.c_str(), O_RDONLY);
         if (fd_ < 0) { err = "Failed to open: " + sph_path; return false; }
         struct stat st {};
-        if (::fstat(fd_, &st) != 0 || st.st_size <= 0) {
+        if (::fstat(fd_, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
             close();
-            err = "fstat failed: " + sph_path;
+            err = "Not a regular non-empty file: " + sph_path;
             return false;
         }
         file_sz = static_cast<size_t>(st.st_size);
@@ -1009,7 +1074,14 @@ public:
             err = "Missing or invalid 16-entry lut16 table in SPH3V30 header";
             return false;
         }
-        for (int i = 0; i < 16; ++i) lut16[i] = float(jlut.arr[size_t(i)].as_f64(0.0));
+        for (int i = 0; i < 16; ++i) {
+            lut16[i] = float(jlut.arr[size_t(i)].as_f64(0.0));
+            if (!std::isfinite(lut16[i])) {
+                close();
+                err = "Non-finite LUT16 entry in SPH3V30 header";
+                return false;
+            }
+        }
 
         const JVal &jtoc = hdr.at("toc");
         if (jtoc.type != JVal::J_ARR) { close(); err = "Missing toc"; return false; }

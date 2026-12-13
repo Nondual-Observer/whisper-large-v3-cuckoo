@@ -154,8 +154,8 @@ inline void fwht64_rows(const float *src, float *dst, int M, int C, ThreadPool &
 }
 
 inline void layernorm_row_simd(const float *xm, const float *w, const float *b, float *ym, int C, float eps) {
-    int c = 0;
 #if defined(CUCKOO_SIMD_AVX2)
+    int c = 0;
     __m256 s0 = _mm256_setzero_ps(), s1 = _mm256_setzero_ps();
     for (; c + 16 <= C; c += 16) {
         s0 = _mm256_add_ps(s0, _mm256_loadu_ps(xm + c + 0));
@@ -184,6 +184,7 @@ inline void layernorm_row_simd(const float *xm, const float *w, const float *b, 
     }
     for (; c < C; ++c) ym[c] = (xm[c] - mu) * inv * w[c] + b[c];
 #elif defined(CUCKOO_SIMD_NEON)
+    int c = 0;
     float32x4_t s0 = vdupq_n_f32(0.0f), s1 = vdupq_n_f32(0.0f);
     float32x4_t s2 = vdupq_n_f32(0.0f), s3 = vdupq_n_f32(0.0f);
     for (; c + 16 <= C; c += 16) {
@@ -481,12 +482,14 @@ public:
         Sph3ContainerReader reader;
         if (!reader.open_and_parse(sph_path, err)) return false;
         arch = reader.arch;
-        if (arch.n_audio_layer <= 0 || arch.n_text_layer <= 0 ||
+        if (arch.n_audio_layer <= 0 || arch.n_audio_layer > 256 ||
+            arch.n_text_layer <= 0 || arch.n_text_layer > 256 ||
             arch.n_audio_state <= 0 || arch.n_audio_head <= 0 || arch.n_text_head <= 0 ||
             arch.n_text_state != arch.n_audio_state || arch.n_text_head != arch.n_audio_head ||
             (arch.n_audio_state % 64) != 0 || (arch.n_audio_state / arch.n_audio_head) != 64 ||
-            arch.n_audio_ctx < 256 || arch.n_text_ctx < 8 ||
-            arch.n_vocab <= 50365 || arch.n_mels != 128) {
+            arch.n_audio_ctx < 256 || arch.n_audio_ctx > 16384 ||
+            arch.n_text_ctx < 8 || arch.n_text_ctx > 4096 ||
+            arch.n_vocab <= 50365 || arch.n_vocab > (1 << 20) || arch.n_mels != 128) {
             err = "Invalid or unsupported Whisper architecture metadata in .sph header";
             return false;
         }
@@ -544,27 +547,29 @@ public:
                 }
                 int nb = pq.C / 64;
                 const uint8_t *w_src = w_buf.data();
-                const uint16_t *sc_src = reinterpret_cast<const uint16_t *>(sc_buf.data());
+                const uint8_t *sc_bytes = sc_buf.data();
                 uint8_t *dst = packed_arena[pq.arena_idx].data();
                 if (pq.is_i8) {
                     for (int r = 0; r < pq.R; ++r) {
                         const uint8_t *wr = w_src + size_t(r) * size_t(pq.C);
-                        const uint16_t *sr = sc_src + size_t(r) * size_t(nb);
+                        const uint8_t *sr = sc_bytes + size_t(r) * size_t(nb) * 2ULL;
                         uint8_t *dr = dst + size_t(r) * size_t(nb) * 66ULL;
                         for (int b = 0; b < nb; ++b) {
                             std::memcpy(dr + size_t(b) * 66ULL, wr + size_t(b) * 64ULL, 64);
-                            uint16_t s16 = f32_to_fp16(fp16_to_f32(sr[b]) * (1.0f / 127.0f));
+                            uint16_t raw_sc = 0;
+                            std::memcpy(&raw_sc, sr + size_t(b) * 2ULL, 2);
+                            uint16_t s16 = f32_to_fp16(fp16_to_f32(raw_sc) * (1.0f / 127.0f));
                             std::memcpy(dr + size_t(b) * 66ULL + 64, &s16, 2);
                         }
                     }
                 } else {
                     for (int r = 0; r < pq.R; ++r) {
                         const uint8_t *wr = w_src + size_t(r) * size_t(pq.C / 2);
-                        const uint16_t *sr = sc_src + size_t(r) * size_t(nb);
+                        const uint8_t *sr = sc_bytes + size_t(r) * size_t(nb) * 2ULL;
                         uint8_t *dr = dst + size_t(r) * size_t(nb) * 34ULL;
                         for (int b = 0; b < nb; ++b) {
                             std::memcpy(dr + size_t(b) * 34ULL, wr + size_t(b) * 32ULL, 32);
-                            std::memcpy(dr + size_t(b) * 34ULL + 32, sr + b, 2);
+                            std::memcpy(dr + size_t(b) * 34ULL + 32, sr + size_t(b) * 2ULL, 2);
                         }
                     }
                 }
@@ -589,18 +594,24 @@ public:
         }
 
         bool missing_ok = true;
-        auto get_f32 = [&](const std::string &nm, bool required = false) -> const float * {
+        const int D_arch = arch.n_audio_state;
+        const int FFN_arch = 4 * D_arch;
+        auto get_f32 = [&](const std::string &nm, bool required = false, size_t min_elems = 0) -> const float * {
             auto it = raw_map.find(nm);
             if (it == raw_map.end()) {
                 if (required && missing_ok) { missing_ok = false; err = "Missing required tensor: " + nm; }
                 return nullptr;
             }
+            if (it->second.nbytes < min_elems * sizeof(float)) {
+                if (missing_ok) { missing_ok = false; err = "Truncated raw tensor: " + nm; }
+                return nullptr;
+            }
             size_t nf = it->second.nbytes / sizeof(float);
             f32_arena.emplace_back(nf);
-            std::memcpy(f32_arena.back().data(), it->second.ptr, nf * sizeof(float));
+            if (nf > 0) std::memcpy(f32_arena.back().data(), it->second.ptr, nf * sizeof(float));
             return f32_arena.back().data();
         };
-        auto conv_f16_vec = [&](const std::string &nm, std::vector<float> &out) -> bool {
+        auto conv_f16_vec = [&](const std::string &nm, std::vector<float> &out, size_t min_elems = 0) -> bool {
             auto it = raw_map.find(nm);
             if (it == raw_map.end()) {
                 if (missing_ok) { missing_ok = false; err = "Missing required tensor: " + nm; }
@@ -608,12 +619,19 @@ public:
             }
             const RawBuffer &rb = it->second;
             size_t n = rb.nbytes / 2;
+            if (n < min_elems) {
+                if (missing_ok) { missing_ok = false; err = "Truncated FP16 tensor: " + nm; }
+                return false;
+            }
             out.resize(n);
-            const uint16_t *src = reinterpret_cast<const uint16_t *>(rb.ptr);
-            for (size_t i = 0; i < n; ++i) out[i] = fp16_to_f32(src[i]);
+            for (size_t i = 0; i < n; ++i) {
+                uint16_t h16 = 0;
+                std::memcpy(&h16, rb.ptr + i * 2ULL, 2);
+                out[i] = fp16_to_f32(h16);
+            }
             return true;
         };
-        auto get_lq = [&](const std::string &wname) -> LinearQ {
+        auto get_lq = [&](const std::string &wname, int exp_r = 0, int exp_c = 0) -> LinearQ {
             LinearQ lq;
             auto it = q_tensors.find(wname);
             if (it == q_tensors.end()) {
@@ -621,8 +639,12 @@ public:
                 return lq;
             }
             lq.w = it->second;
+            if ((exp_r > 0 && lq.w.rows != exp_r) || (exp_c > 0 && lq.w.cols != exp_c)) {
+                if (missing_ok) { missing_ok = false; err = "Shape mismatch for quantized tensor: " + wname; }
+                return lq;
+            }
             if (wname.size() > 7 && wname.substr(wname.size() - 7) == ".weight") {
-                lq.bias = get_f32(wname.substr(0, wname.size() - 7) + ".bias", false);
+                lq.bias = get_f32(wname.substr(0, wname.size() - 7) + ".bias", false, size_t(lq.w.rows));
             }
             return lq;
         };
@@ -640,55 +662,44 @@ public:
                 return false;
             }
             out.resize(expected_elems);
-            const uint16_t *src = reinterpret_cast<const uint16_t *>(rb.ptr);
+            auto rd_f16 = [&](size_t idx) -> float {
+                uint16_t h16 = 0;
+                std::memcpy(&h16, rb.ptr + idx * 2ULL, 2);
+                return fp16_to_f32(h16);
+            };
             if (rb.shape.size() == 3 && rb.shape[2] == 3 && rb.shape[1] == C_in) {
                 for (int co = 0; co < C_out; ++co) {
                     for (int k = 0; k < 3; ++k) {
                         for (int ci = 0; ci < C_in; ++ci) {
                             out[(size_t(co) * 3ULL + size_t(k)) * size_t(C_in) + size_t(ci)] =
-                                fp16_to_f32(src[(size_t(co) * size_t(C_in) + size_t(ci)) * 3ULL + size_t(k)]);
+                                rd_f16((size_t(co) * size_t(C_in) + size_t(ci)) * 3ULL + size_t(k));
                         }
                     }
                 }
             } else {
-                for (size_t i = 0; i < expected_elems; ++i) out[i] = fp16_to_f32(src[i]);
+                for (size_t i = 0; i < expected_elems; ++i) out[i] = rd_f16(i);
             }
             return true;
         };
 
         load_conv_f16("encoder.conv1.weight", conv1_w, arch.n_audio_state, arch.n_mels);
-        conv1_b = get_f32("encoder.conv1.bias", true);
+        conv1_b = get_f32("encoder.conv1.bias", true, size_t(D_arch));
         load_conv_f16("encoder.conv2.weight", conv2_w, arch.n_audio_state, arch.n_audio_state);
-        conv2_b = get_f32("encoder.conv2.bias", true);
-        conv_f16_vec("encoder.positional_embedding", enc_pos_f32);
-        enc_ln_post_w = get_f32("encoder.ln_post.weight", true);
-        enc_ln_post_b = get_f32("encoder.ln_post.bias", true);
+        conv2_b = get_f32("encoder.conv2.bias", true, size_t(D_arch));
+        conv_f16_vec("encoder.positional_embedding", enc_pos_f32, size_t(arch.n_audio_ctx) * size_t(D_arch));
+        enc_ln_post_w = get_f32("encoder.ln_post.weight", true, size_t(D_arch));
+        enc_ln_post_b = get_f32("encoder.ln_post.bias", true, size_t(D_arch));
 
-        tok_emb = get_lq("decoder.token_embedding.weight");
+        tok_emb = get_lq("decoder.token_embedding.weight", arch.n_vocab, D_arch);
         tok_emb.bias = nullptr;
-        conv_f16_vec("decoder.positional_embedding", dec_pos_f32);
-        dec_ln_w = get_f32("decoder.ln.weight", true);
-        dec_ln_b = get_f32("decoder.ln.bias", true);
+        conv_f16_vec("decoder.positional_embedding", dec_pos_f32, size_t(arch.n_text_ctx) * size_t(D_arch));
+        dec_ln_w = get_f32("decoder.ln.weight", true, size_t(D_arch));
+        dec_ln_b = get_f32("decoder.ln.bias", true, size_t(D_arch));
 
-        pi0_tail_imp = get_f32("pi0_tail_importance", true);
-        mel_filters_128 = get_f32("mel_filters_128", true);
-        if (missing_ok) {
-            auto check_bytes = [&](const char *nm, size_t min_b) -> bool {
-                auto it = raw_map.find(nm);
-                return it != raw_map.end() && it->second.nbytes >= min_b;
-            };
-            const size_t D_sz = size_t(arch.n_audio_state);
-            if (tok_emb.w.rows != arch.n_vocab || tok_emb.w.cols != arch.n_text_state ||
-                enc_pos_f32.size() < size_t(arch.n_audio_ctx) * D_sz ||
-                dec_pos_f32.size() < size_t(arch.n_text_ctx) * D_sz ||
-                !check_bytes("pi0_tail_importance", size_t(arch.n_audio_ctx) * sizeof(float)) ||
-                !check_bytes("mel_filters_128", 128ULL * 201ULL * sizeof(float))) {
-                missing_ok = false;
-                err = "Tensor dimensions in .sph do not match Whisper architecture";
-            }
-        }
+        pi0_tail_imp = get_f32("pi0_tail_importance", true, size_t(arch.n_audio_ctx));
+        mel_filters_128 = get_f32("mel_filters_128", true, 128ULL * 201ULL);
         auto it_tb = raw_map.find("multilingual_tiktoken");
-        if (it_tb == raw_map.end()) {
+        if (it_tb == raw_map.end() || it_tb->second.nbytes == 0) {
             if (missing_ok) { missing_ok = false; err = "Missing required asset: multilingual_tiktoken"; }
         } else {
             tokenizer.init_from_bytes(it_tb->second.ptr, it_tb->second.nbytes, arch.num_languages);
@@ -698,38 +709,38 @@ public:
         for (int i = 0; i < arch.n_audio_layer; ++i) {
             std::string p = "encoder.blocks." + std::to_string(i);
             EncBlock &b = enc_blocks[size_t(i)];
-            b.attn_ln_w = get_f32(p + ".attn_ln.weight", true);
-            b.attn_ln_b = get_f32(p + ".attn_ln.bias", true);
-            b.q = get_lq(p + ".attn.query.weight");
-            b.k = get_lq(p + ".attn.key.weight");
-            b.v = get_lq(p + ".attn.value.weight");
-            b.o = get_lq(p + ".attn.out.weight");
-            b.mlp_ln_w = get_f32(p + ".mlp_ln.weight", true);
-            b.mlp_ln_b = get_f32(p + ".mlp_ln.bias", true);
-            b.mlp1 = get_lq(p + ".mlp1.weight");
-            b.mlp2 = get_lq(p + ".mlp2.weight");
+            b.attn_ln_w = get_f32(p + ".attn_ln.weight", true, size_t(D_arch));
+            b.attn_ln_b = get_f32(p + ".attn_ln.bias", true, size_t(D_arch));
+            b.q = get_lq(p + ".attn.query.weight", D_arch, D_arch);
+            b.k = get_lq(p + ".attn.key.weight", D_arch, D_arch);
+            b.v = get_lq(p + ".attn.value.weight", D_arch, D_arch);
+            b.o = get_lq(p + ".attn.out.weight", D_arch, D_arch);
+            b.mlp_ln_w = get_f32(p + ".mlp_ln.weight", true, size_t(D_arch));
+            b.mlp_ln_b = get_f32(p + ".mlp_ln.bias", true, size_t(D_arch));
+            b.mlp1 = get_lq(p + ".mlp1.weight", FFN_arch, D_arch);
+            b.mlp2 = get_lq(p + ".mlp2.weight", D_arch, FFN_arch);
         }
 
         dec_blocks.resize(size_t(arch.n_text_layer));
         for (int i = 0; i < arch.n_text_layer; ++i) {
             std::string p = "decoder.blocks." + std::to_string(i);
             DecBlock &b = dec_blocks[size_t(i)];
-            b.attn_ln_w = get_f32(p + ".attn_ln.weight", true);
-            b.attn_ln_b = get_f32(p + ".attn_ln.bias", true);
-            b.q = get_lq(p + ".attn.query.weight");
-            b.k = get_lq(p + ".attn.key.weight");
-            b.v = get_lq(p + ".attn.value.weight");
-            b.o = get_lq(p + ".attn.out.weight");
-            b.ca_ln_w = get_f32(p + ".cross_attn_ln.weight", true);
-            b.ca_ln_b = get_f32(p + ".cross_attn_ln.bias", true);
-            b.ca_q = get_lq(p + ".cross_attn.query.weight");
-            b.ca_k = get_lq(p + ".cross_attn.key.weight");
-            b.ca_v = get_lq(p + ".cross_attn.value.weight");
-            b.ca_o = get_lq(p + ".cross_attn.out.weight");
-            b.mlp_ln_w = get_f32(p + ".mlp_ln.weight", true);
-            b.mlp_ln_b = get_f32(p + ".mlp_ln.bias", true);
-            b.mlp1 = get_lq(p + ".mlp1.weight");
-            b.mlp2 = get_lq(p + ".mlp2.weight");
+            b.attn_ln_w = get_f32(p + ".attn_ln.weight", true, size_t(D_arch));
+            b.attn_ln_b = get_f32(p + ".attn_ln.bias", true, size_t(D_arch));
+            b.q = get_lq(p + ".attn.query.weight", D_arch, D_arch);
+            b.k = get_lq(p + ".attn.key.weight", D_arch, D_arch);
+            b.v = get_lq(p + ".attn.value.weight", D_arch, D_arch);
+            b.o = get_lq(p + ".attn.out.weight", D_arch, D_arch);
+            b.ca_ln_w = get_f32(p + ".cross_attn_ln.weight", true, size_t(D_arch));
+            b.ca_ln_b = get_f32(p + ".cross_attn_ln.bias", true, size_t(D_arch));
+            b.ca_q = get_lq(p + ".cross_attn.query.weight", D_arch, D_arch);
+            b.ca_k = get_lq(p + ".cross_attn.key.weight", D_arch, D_arch);
+            b.ca_v = get_lq(p + ".cross_attn.value.weight", D_arch, D_arch);
+            b.ca_o = get_lq(p + ".cross_attn.out.weight", D_arch, D_arch);
+            b.mlp_ln_w = get_f32(p + ".mlp_ln.weight", true, size_t(D_arch));
+            b.mlp_ln_b = get_f32(p + ".mlp_ln.bias", true, size_t(D_arch));
+            b.mlp1 = get_lq(p + ".mlp1.weight", FFN_arch, D_arch);
+            b.mlp2 = get_lq(p + ".mlp2.weight", D_arch, FFN_arch);
         }
         raw_map.clear();
         raw_arena.clear();

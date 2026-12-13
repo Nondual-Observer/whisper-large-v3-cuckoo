@@ -25,11 +25,9 @@ import argparse
 import base64
 import json
 import math
-import shutil
 import struct
-import subprocess
+import sys
 import time
-import wave
 import zlib
 from pathlib import Path
 from typing import Any
@@ -38,6 +36,11 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 import tiktoken
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from engine.vad import decode_audio_16k  # noqa: E402
 
 SPH3_MAGIC = b"SPH3V30\0"
 SAMPLE_RATE = 16000
@@ -148,43 +151,7 @@ def split_audio_smart_30s(wav_np: np.ndarray) -> list[tuple[int, int]]:
 
 
 def load_audio_mono_16k_np(audio: str | Path | np.ndarray) -> np.ndarray:
-    if isinstance(audio, np.ndarray):
-        return audio.astype(np.float32, copy=False).reshape(-1)
-    p = Path(audio)
-    if not p.exists():
-        raise FileNotFoundError(f"Audio file not found: {p}")
-    if p.suffix.lower() == ".wav":
-        try:
-            with wave.open(str(p), "rb") as wf:
-                sr = wf.getframerate()
-                ch = wf.getnchannels()
-                sw = wf.getsampwidth()
-                raw = wf.readframes(wf.getnframes())
-            if sw == 2:
-                pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-                if ch > 1:
-                    pcm = pcm.reshape(-1, ch).mean(axis=1)
-                if sr == SAMPLE_RATE:
-                    return pcm
-                if shutil.which("ffmpeg") is None:
-                    n_out = int(round(len(pcm) * SAMPLE_RATE / float(sr)))
-                    return np.interp(
-                        np.linspace(0.0, len(pcm) - 1, n_out),
-                        np.arange(len(pcm), dtype=np.float64),
-                        pcm,
-                    ).astype(np.float32)
-        except wave.Error:
-            pass
-    if shutil.which("ffmpeg") is None:
-        raise RuntimeError(f"ffmpeg is required to decode non-16kHz/compressed audio file: {p}")
-    proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-threads", "0", "-i", str(p), "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SAMPLE_RATE), "-"],
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed on {p}:\n{proc.stderr.decode('utf-8', errors='replace')}")
-    return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+    return decode_audio_16k(audio)
 
 
 def _stft_mlx(x: mx.array, window: mx.array, nperseg: int = N_FFT, hop: int = HOP_LENGTH) -> mx.array:
@@ -658,19 +625,29 @@ class CuckooWhisperMLX:
     def __init__(self, sph_path: str | Path) -> None:
         t0 = time.perf_counter()
         self.sph_path = Path(sph_path)
+        if not self.sph_path.is_file():
+            raise ValueError(f"SPH3V30 path is not a regular file: {self.sph_path}")
+        file_size = self.sph_path.stat().st_size
         with self.sph_path.open("rb") as f:
             magic = f.read(8)
             hdr_meta = f.read(8)
             if len(magic) != 8 or len(hdr_meta) != 8:
                 raise ValueError(f"Truncated SPH3V30 container header: {self.sph_path}")
             ver, hlen = struct.unpack("<II", hdr_meta)
-            if magic != SPH3_MAGIC or ver != 3:
-                raise ValueError(f"Invalid SPH3V30 container: magic={magic!r} version={ver}")
-            self.header = json.loads(f.read(hlen).decode("utf-8"))
+            if magic != SPH3_MAGIC or ver != 3 or hlen == 0 or hlen > (64 << 20) or (16 + hlen) > file_size:
+                raise ValueError(f"Invalid SPH3V30 container: magic={magic!r} version={ver} hlen={hlen}")
+            try:
+                self.header = json.loads(f.read(hlen).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+                raise ValueError(f"Corrupt SPH3V30 JSON header in {self.sph_path}: {exc}") from exc
+            if not isinstance(self.header, dict) or "toc" not in self.header or "arch" not in self.header or "lut16" not in self.header:
+                raise ValueError(f"Incomplete SPH3V30 header fields in {self.sph_path}")
             dbase = 16 + hlen
             toc = {e["name"]: e for e in self.header["toc"]}
             self.arch = self.header["arch"]
             self.lut16_list = [float(x) for x in self.header["lut16"]]
+            if len(self.lut16_list) != 16 or not all(math.isfinite(v) for v in self.lut16_list):
+                raise ValueError(f"Invalid SPH3V30 lut16 codebook in {self.sph_path}")
             self.lut16_mx = mx.array(np.array(self.lut16_list, dtype=np.float16), dtype=mx.float16)
             self.h64_mx = mx.array(make_h64_np(), dtype=mx.float16)
             self.shifts_u32 = mx.array([0, 4, 8, 12, 16, 20, 24, 28], dtype=mx.uint32)
@@ -678,39 +655,55 @@ class CuckooWhisperMLX:
             self.hann_win = mx.array(np.hanning(N_FFT + 1)[:-1].astype(np.float32))
             mx.eval(self.lut16_mx, self.h64_mx, self.shifts_u32, self.inv127_f16, self.hann_win)
 
-            def read_raw(nm: str, target_dtype=None) -> mx.array:
+            def read_raw_np(nm: str) -> np.ndarray:
+                if nm not in toc:
+                    raise ValueError(f"Missing required tensor {nm!r} in {self.sph_path}")
                 e = toc[nm]
-                f.seek(dbase + e["offset"])
+                off = int(e["offset"])
+                nb = int(e["nbytes"])
+                if off < 0 or nb < 0 or (dbase + off + nb) > file_size:
+                    raise ValueError(f"Out-of-bounds raw tensor {nm!r} in {self.sph_path}")
+                f.seek(dbase + off)
                 dt_map = {"float32": np.float32, "float16": np.float16, "int32": np.int32, "uint8": np.uint8}
-                arr = np.frombuffer(f.read(e["nbytes"]), dtype=dt_map[e["dtype"]]).copy().reshape(e["shape"])
-                t = mx.array(arr)
+                if e["dtype"] not in dt_map:
+                    raise ValueError(f"Unsupported dtype {e['dtype']!r} for {nm!r}")
+                return np.frombuffer(f.read(nb), dtype=dt_map[e["dtype"]]).copy().reshape(e["shape"])
+
+            def read_raw(nm: str, target_dtype=None) -> mx.array:
+                t = mx.array(read_raw_np(nm))
                 if target_dtype is not None:
                     t = t.astype(target_dtype)
                 mx.eval(t)
                 return t
 
-            def read_raw_np(nm: str) -> np.ndarray:
-                e = toc[nm]
-                f.seek(dbase + e["offset"])
-                dt_map = {"float32": np.float32, "float16": np.float16, "int32": np.int32, "uint8": np.uint8}
-                return np.frombuffer(f.read(e["nbytes"]), dtype=dt_map[e["dtype"]]).copy().reshape(e["shape"])
-
             def read_q(nm: str) -> dict[str, Any]:
+                if nm not in toc:
+                    raise ValueError(f"Missing required quantized tensor {nm!r} in {self.sph_path}")
                 e = toc[nm]
-                R_s, C_s = e["stored_shape"]
-                f.seek(dbase + e["off_w"])
+                R_s, C_s = int(e["stored_shape"][0]), int(e["stored_shape"][1])
+                off_w, len_w = int(e["off_w"]), int(e["len_w"])
+                off_sc, len_sc = int(e["off_sc"]), int(e["len_sc"])
+                if (
+                    R_s <= 0 or C_s <= 0 or (C_s % 64) != 0
+                    or off_w < 0 or len_w < 0 or (dbase + off_w + len_w) > file_size
+                    or off_sc < 0 or len_sc < 0 or (dbase + off_sc + len_sc) > file_size
+                ):
+                    raise ValueError(f"Out-of-bounds quantized tensor {nm!r} in {self.sph_path}")
+                f.seek(dbase + off_w)
                 if e["fmt"] == "sph3_i8_fp16":
-                    w = mx.array(np.frombuffer(f.read(e["len_w"]), dtype=np.int8).copy().reshape(R_s, C_s))
+                    w = mx.array(np.frombuffer(f.read(len_w), dtype=np.int8).copy().reshape(R_s, C_s))
                     fmt = "i8"
-                else:
-                    w = mx.array(np.frombuffer(f.read(e["len_w"]), dtype=np.uint32).copy().reshape(R_s, C_s // 8))
+                elif e["fmt"] in ("sph3_u4_fp16", "sph3_u4_s63_fp16"):
+                    w = mx.array(np.frombuffer(f.read(len_w), dtype=np.uint32).copy().reshape(R_s, C_s // 8))
                     fmt = "u4"
-                f.seek(dbase + e["off_sc"])
-                sc = mx.array(np.frombuffer(f.read(e["len_sc"]), dtype=np.float16).copy().reshape(R_s, C_s // 64))
+                else:
+                    raise ValueError(f"Unsupported quant format {e['fmt']!r} for {nm!r}")
+                f.seek(dbase + off_sc)
+                sc = mx.array(np.frombuffer(f.read(len_sc), dtype=np.float16).copy().reshape(R_s, C_s // 64))
                 mx.eval(w, sc)
                 b_nm = nm[:-7] + ".bias" if nm.endswith(".weight") else None
                 b = read_raw(b_nm, mx.float16) if (b_nm and b_nm in toc) else None
-                return {"fmt": fmt, "w": w, "sc": sc, "bias": b, "R": int(R_s), "C": int(C_s)}
+                return {"fmt": fmt, "w": w, "sc": sc, "bias": b, "R": R_s, "C": C_s}
 
             lut_hdr = "constant float LUT[16] = {" + ", ".join(f"{v:.7f}f" for v in self.lut16_list) + "};\n"
             lut_gemm_hdr = (
@@ -1275,10 +1268,26 @@ class CuckooWhisperMLX:
         experimental_silence_split: bool = False,
         without_timestamps: bool = False,
     ) -> dict[str, Any]:
+        if task not in ("transcribe", "translate"):
+            raise ValueError(f"Unsupported task {task!r} (expected 'transcribe' or 'translate')")
+        if int(max_tok) < 1 or int(max_tok) > 448:
+            raise ValueError(f"max_tok must be in 1..448, got {max_tok}")
         wav_np = load_audio_mono_16k_np(audio)
         duration_s = round(len(wav_np) / float(SAMPLE_RATE), 3)
         lang_code = normalize_language(language)
         lang_prob = 1.0
+        if wav_np.size == 0:
+            return {
+                "text": "",
+                "language": lang_code or "en",
+                "language_prob": lang_prob,
+                "task": task,
+                "duration_s": 0.0,
+                "segments": [],
+                "gen_ids": [],
+                "t_enc_ms": 0.0,
+                "t_dec_ms": 0.0,
+            }
 
         tot_enc_ms = 0.0
         tot_dec_ms = 0.0

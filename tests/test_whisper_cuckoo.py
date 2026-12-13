@@ -322,6 +322,9 @@ class TestCudaCppWrapperUnit(unittest.TestCase):
         self.assertEqual(self.cwcpp.parse_cuda_device_id("cuda:1"), 1)
         self.assertEqual(self.cwcpp.parse_cuda_device_id(2), 2)
         self.assertEqual(self.cwcpp.parse_cuda_device_id("3"), 3)
+        for bad in (-1, 64, "cuda:99", "abc", True):
+            with self.assertRaises(ValueError):
+                self.cwcpp.parse_cuda_device_id(bad)
 
     def test_format_srt_and_native_wav_detection(self) -> None:
         srt = self.cwcpp.format_srt([
@@ -380,6 +383,48 @@ class TestCudaCppWrapperUnit(unittest.TestCase):
             proc = subprocess.run([str(cpu_bin), "--self-test"], capture_output=True, text=True, check=True)
             self.assertIn("[PASS] Whisper CPU SIMD", proc.stdout)
             self.assertIn("UTF8_OK", proc.stdout)
+
+            # Security & boundary checks on compiled C++17 CPU binary
+            zero_wav = Path(td) / "zero.wav"
+            _write_pcm16_wav(zero_wav, np.zeros(0, dtype=np.float32), sr=16000)
+
+            # 1) Directory passed as --sph must fail cleanly
+            p_dir = subprocess.run([str(cpu_bin), "--sph", td, "--wav", str(zero_wav)], capture_output=True, text=True)
+            self.assertNotEqual(p_dir.returncode, 0)
+
+            # 2) Out-of-bounds --threads / --max-tokens / bad --lang must fail cleanly
+            for bad_args in (
+                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--threads", "999"],
+                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--max-tokens", "0"],
+                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--max-tokens", "999"],
+                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--lang", "klingon"],
+            ):
+                p_bad = subprocess.run([str(cpu_bin), *bad_args], capture_output=True, text=True)
+                self.assertNotEqual(p_bad.returncode, 0)
+
+            # 3) Deeply nested JSON (>64 levels) in SPH3 header must fail without stack overflow
+            deep_json = ("{" * 100 + "\"a\":1" + "}" * 100).encode("utf-8")
+            deep_sph = Path(td) / "deep.sph"
+            deep_sph.write_bytes(SPH3_MAGIC + struct.pack("<II", 3, len(deep_json)) + deep_json)
+            p_deep = subprocess.run([str(cpu_bin), "--sph", str(deep_sph), "--wav", str(zero_wav)], capture_output=True, text=True)
+            self.assertNotEqual(p_deep.returncode, 0)
+
+            # 4) Out-of-bounds architecture (n_audio_layer=999) must fail cleanly
+            import json as _json
+
+            bad_arch_hdr = _json.dumps({
+                "arch": {
+                    "n_audio_layer": 999, "n_text_layer": 32, "n_audio_state": 1280, "n_text_state": 1280,
+                    "n_audio_head": 20, "n_text_head": 20, "n_audio_ctx": 1500, "n_text_ctx": 448,
+                    "n_vocab": 51866, "n_mels": 128, "num_languages": 100,
+                },
+                "lut16": S63_LUT.tolist(),
+                "toc": [],
+            }).encode("utf-8")
+            bad_arch_sph = Path(td) / "bad_arch.sph"
+            bad_arch_sph.write_bytes(SPH3_MAGIC + struct.pack("<II", 3, len(bad_arch_hdr)) + bad_arch_hdr)
+            p_arch = subprocess.run([str(cpu_bin), "--sph", str(bad_arch_sph), "--wav", str(zero_wav)], capture_output=True, text=True)
+            self.assertNotEqual(p_arch.returncode, 0)
 
 
 class TestVadModule(unittest.TestCase):
@@ -450,6 +495,68 @@ class TestVadModule(unittest.TestCase):
         sil_res = transcribe_with_vad(fake_sil, np.zeros(SR * 3, dtype=np.float32), vad_mode="energy")
         self.assertEqual(fake_sil.calls, 0)
         self.assertEqual(sil_res["text"], "")
+
+        # Verify sequential SRT numbering when intermediate segment is empty/whitespace
+        srt_seq = format_srt([
+            {"start": 0.0, "end": 1.0, "text": "First"},
+            {"start": 1.0, "end": 2.0, "text": "   "},
+            {"start": 2.0, "end": 3.0, "text": "Second"},
+        ])
+        self.assertEqual(
+            srt_seq,
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n"
+            "2\n00:00:02,000 --> 00:00:03,000\nSecond\n",
+        )
+
+    def test_multiformat_riff_wav_and_dos_guards(self) -> None:
+        from engine.vad import SR, decode_audio_16k
+
+        t48 = np.arange(4800, dtype=np.float32) / 48000.0
+        sig48 = (0.35 * np.sin(2.0 * np.pi * 440.0 * t48)).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1) 8-bit unsigned PCM mono 16 kHz
+            p8 = Path(td) / "u8.wav"
+            u8 = np.clip(np.round(sig48[:1600] * 127.0 + 128.0), 0, 255).astype(np.uint8).tobytes()
+            fmt8 = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 16000, 16000, 1, 8)
+            dat8 = struct.pack("<4sI", b"data", len(u8)) + u8
+            p8.write_bytes(struct.pack("<4sI4s", b"RIFF", 4 + len(fmt8) + len(dat8), b"WAVE") + fmt8 + dat8)
+            self.assertEqual(decode_audio_16k(p8).shape, (1600,))
+
+            # 2) 24-bit signed PCM stereo 48 kHz -> resampled to 16 kHz mono (1600 samples)
+            p24 = Path(td) / "s24_48k_st.wav"
+            st48 = np.stack([sig48, -0.5 * sig48], axis=1).reshape(-1)
+            i24 = np.clip(np.round(st48 * 8388607.0), -8388608, 8388607).astype(np.int32)
+            u24 = (i24 & 0xFFFFFF).astype("<u4").view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+            fmt24 = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, 48000, 48000 * 6, 6, 24)
+            dat24 = struct.pack("<4sI", b"data", len(u24)) + u24
+            p24.write_bytes(struct.pack("<4sI4s", b"RIFF", 4 + len(fmt24) + len(dat24), b"WAVE") + fmt24 + dat24)
+            dec24 = decode_audio_16k(p24)
+            self.assertEqual(dec24.shape, (1600,))
+
+            # 3) WAVE_FORMAT_EXTENSIBLE (0xFFFE) 32-bit IEEE float with `data` chunk BEFORE `fmt ` and peak > 1.0 + NaN/Inf
+            pf32 = Path(td) / "ext_f32_data_first.wav"
+            f32_arr = np.array([1.75, -1.75, float("nan"), float("inf"), -float("inf"), 0.25], dtype="<f4")
+            raw_f32 = f32_arr.tobytes()
+            dat_f = struct.pack("<4sI", b"data", len(raw_f32)) + raw_f32
+            ext_body = struct.pack("<HHIIHHHHIH14s", 0xFFFE, 1, 16000, 64000, 4, 32, 22, 32, 4, 3, b"\x00" * 14)
+            fmt_f = struct.pack("<4sI", b"fmt ", len(ext_body)) + ext_body
+            pf32.write_bytes(struct.pack("<4sI4s", b"RIFF", 4 + len(dat_f) + len(fmt_f), b"WAVE") + dat_f + fmt_f)
+            dec_f = decode_audio_16k(pf32)
+            self.assertEqual(dec_f.shape, (6,))
+            self.assertTrue(bool(np.all(np.isfinite(dec_f))))
+            self.assertAlmostEqual(float(dec_f[0]), 1.75, places=5)
+            self.assertAlmostEqual(float(dec_f[2]), 0.0, places=5)
+            self.assertAlmostEqual(float(dec_f[3]), 0.0, places=5)
+
+            # 4) Malicious 1 Hz sample-rate WAV (upsample OOM DoS attempt) must raise ValueError immediately
+            p_1hz = Path(td) / "dos_1hz.wav"
+            raw_1hz = b"\x00\x00" * 100
+            fmt_1hz = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 1, 2, 2, 16)
+            dat_1hz = struct.pack("<4sI", b"data", len(raw_1hz)) + raw_1hz
+            p_1hz.write_bytes(struct.pack("<4sI4s", b"RIFF", 4 + len(fmt_1hz) + len(dat_1hz), b"WAVE") + fmt_1hz + dat_1hz)
+            with self.assertRaises(ValueError):
+                decode_audio_16k(p_1hz)
 
 
 class TestOpenAICompatServer(unittest.TestCase):
@@ -567,6 +674,27 @@ class TestOpenAICompatServer(unittest.TestCase):
                 urllib.request.urlopen(req_big, timeout=5)
             self.assertEqual(ctx413.exception.code, 413)
             ctx413.exception.close()
+            # 6. Malicious 1 Hz WAV and invalid language must return HTTP 400 Bad Request (not 500)
+            raw_1hz = b"\x00\x00" * 32
+            fmt_1hz = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 1, 2, 2, 16)
+            dat_1hz = struct.pack("<4sI", b"data", len(raw_1hz)) + raw_1hz
+            wav_1hz = struct.pack("<4sI4s", b"RIFF", 4 + len(fmt_1hz) + len(dat_1hz), b"WAVE") + fmt_1hz + dat_1hz
+
+            for bad_fields, bad_wav in [
+                ({"model": "whisper-1"}, wav_1hz),
+                ({"model": "whisper-1", "language": "klingon"}, wav_bytes),
+            ]:
+                ct_b, payload_b = _make_multipart(bad_fields, "bad.wav", bad_wav)
+                req_b = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/audio/transcriptions",
+                    data=payload_b,
+                    headers={"Authorization": "Bearer secret123", "Content-Type": ct_b},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx400:
+                    urllib.request.urlopen(req_b, timeout=5)
+                self.assertEqual(ctx400.exception.code, 400)
+                ctx400.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()

@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <string>
@@ -290,11 +291,14 @@ public:
         const int NL_enc = arch.n_audio_layer;
         const int NL_dec = arch.n_text_layer;
         const int D = arch.n_audio_state;
+        const int FFN_exp = 4 * D;
         const int n_head = arch.n_audio_head;
-        if (NL_enc <= 0 || NL_dec <= 0 || D <= 0 || n_head <= 0 || arch.n_text_head <= 0 ||
+        if (NL_enc <= 0 || NL_enc > 256 || NL_dec <= 0 || NL_dec > 256 ||
+            D <= 0 || n_head <= 0 || arch.n_text_head <= 0 ||
             arch.n_text_state != D || arch.n_text_head != n_head ||
-            arch.n_audio_ctx < 256 || arch.n_text_ctx < 8 ||
-            arch.n_vocab <= 50365 || arch.n_mels != 128) {
+            arch.n_audio_ctx < 256 || arch.n_audio_ctx > 16384 ||
+            arch.n_text_ctx < 8 || arch.n_text_ctx > 4096 ||
+            arch.n_vocab <= 50365 || arch.n_vocab > (1 << 20) || arch.n_mels != 128) {
             err = "Invalid or unsupported Whisper architecture metadata in .sph header";
             return false;
         }
@@ -314,8 +318,12 @@ public:
             return (it != reader.raws.end()) ? &it->second : nullptr;
         };
 
-        auto check_req_raw = [&](const std::string &nm) -> bool {
-            if (!find_raw(nm)) { err = "Missing required tensor: " + nm; return false; }
+        auto check_req_raw = [&](const std::string &nm, size_t min_bytes = 1) -> bool {
+            const Sph3RawEntry *re = find_raw(nm);
+            if (!re || re->nbytes < min_bytes) {
+                err = "Missing or truncated raw tensor: " + nm;
+                return false;
+            }
             return true;
         };
         auto check_req_q = [&](const std::string &nm) -> bool {
@@ -323,23 +331,32 @@ public:
             return true;
         };
 
-        const char *req_raws[] = {
-            "pi0_tail_importance", "mel_filters_128", "multilingual_tiktoken",
-            "encoder.conv1.weight", "encoder.conv1.bias",
-            "encoder.conv2.weight", "encoder.conv2.bias",
-            "encoder.positional_embedding", "encoder.ln_post.weight", "encoder.ln_post.bias",
-            "decoder.positional_embedding", "decoder.ln.weight", "decoder.ln.bias"
-        };
-        for (const char *nm : req_raws) if (!check_req_raw(nm)) return false;
+        if (!check_req_raw("pi0_tail_importance", size_t(arch.n_audio_ctx) * sizeof(float)) ||
+            !check_req_raw("mel_filters_128", 128ULL * 201ULL * sizeof(float)) ||
+            !check_req_raw("multilingual_tiktoken", 2ULL) ||
+            !check_req_raw("encoder.conv1.weight", size_t(D) * size_t(arch.n_mels) * 3ULL * 2ULL) ||
+            !check_req_raw("encoder.conv1.bias", size_t(D) * sizeof(float)) ||
+            !check_req_raw("encoder.conv2.weight", size_t(D) * size_t(D) * 3ULL * 2ULL) ||
+            !check_req_raw("encoder.conv2.bias", size_t(D) * sizeof(float)) ||
+            !check_req_raw("encoder.positional_embedding", size_t(arch.n_audio_ctx) * size_t(D) * 2ULL) ||
+            !check_req_raw("encoder.ln_post.weight", size_t(D) * sizeof(float)) ||
+            !check_req_raw("encoder.ln_post.bias", size_t(D) * sizeof(float)) ||
+            !check_req_raw("decoder.positional_embedding", size_t(arch.n_text_ctx) * size_t(D) * 2ULL) ||
+            !check_req_raw("decoder.ln.weight", size_t(D) * sizeof(float)) ||
+            !check_req_raw("decoder.ln.bias", size_t(D) * sizeof(float))) return false;
         if (!check_req_q("decoder.token_embedding.weight")) return false;
 
         enc_blocks.resize(size_t(NL_enc));
         dec_blocks.resize(size_t(NL_dec));
 
         // 2-pass layout on weights_arena: Pass 0 computes byte offsets, Pass 1 allocates ONE slab & sets pointers
-        auto layout_q_single = [&](const std::string &wnm, GpuLinearQ &out, bool read_bias) -> bool {
+        auto layout_q_single = [&](const std::string &wnm, GpuLinearQ &out, bool read_bias, int exp_r = 0, int exp_c = 0) -> bool {
             const Sph3QuantEntry *qe = find_q(wnm);
             if (!qe) { err = "Missing quantized weight: " + wnm; return false; }
+            if ((exp_r > 0 && qe->R != exp_r) || (exp_c > 0 && qe->C != exp_c)) {
+                err = "Shape mismatch for quant tensor: " + wnm;
+                return false;
+            }
             out.valid = true;
             out.is_i8 = qe->is_i8;
             out.R = qe->R;
@@ -350,12 +367,19 @@ public:
             out.sc = weights_arena.reserve<half>(sc_cnt);
             if (read_bias && wnm.size() > 7 && wnm.substr(wnm.size() - 7) == ".weight") {
                 std::string bnm = wnm.substr(0, wnm.size() - 7) + ".bias";
-                if (find_raw(bnm)) out.bias = weights_arena.reserve<float>(size_t(qe->R));
+                const Sph3RawEntry *bre = find_raw(bnm);
+                if (bre) {
+                    if (bre->nbytes < size_t(qe->R) * sizeof(float)) {
+                        err = "Truncated bias tensor: " + bnm;
+                        return false;
+                    }
+                    out.bias = weights_arena.reserve<float>(size_t(qe->R));
+                }
             }
             return true;
         };
 
-        auto layout_q_fused = [&](const std::vector<std::string> &wnms, GpuLinearQ &out, bool &can_fuse) -> bool {
+        auto layout_q_fused = [&](const std::vector<std::string> &wnms, GpuLinearQ &out, bool &can_fuse, int exp_r_each, int exp_c) -> bool {
             can_fuse = true;
             std::vector<const Sph3QuantEntry *> qes;
             int R_tot = 0, C0 = 0;
@@ -363,6 +387,10 @@ public:
             for (size_t idx = 0; idx < wnms.size(); ++idx) {
                 const Sph3QuantEntry *qe = find_q(wnms[idx]);
                 if (!qe) { err = "Missing quantized weight: " + wnms[idx]; return false; }
+                if ((exp_r_each > 0 && qe->R != exp_r_each) || (exp_c > 0 && qe->C != exp_c)) {
+                    err = "Shape mismatch for quant tensor: " + wnms[idx];
+                    return false;
+                }
                 if (idx == 0) { C0 = qe->C; is_i8_0 = qe->is_i8; }
                 if (qe->C != C0 || qe->is_i8 != is_i8_0) can_fuse = false;
                 R_tot += qe->R;
@@ -378,75 +406,77 @@ public:
             out.w = weights_arena.reserve_bytes(wb);
             out.sc = weights_arena.reserve<half>(sc_cnt);
             bool any_bias = false;
-            for (const auto &wnm : wnms) {
-                std::string bnm = wnm.substr(0, wnm.size() - 7) + ".bias";
-                if (find_raw(bnm)) any_bias = true;
+            for (size_t idx = 0; idx < wnms.size(); ++idx) {
+                std::string bnm = wnms[idx].substr(0, wnms[idx].size() - 7) + ".bias";
+                const Sph3RawEntry *bre = find_raw(bnm);
+                if (bre) {
+                    if (bre->nbytes < size_t(qes[idx]->R) * sizeof(float)) {
+                        err = "Truncated bias tensor: " + bnm;
+                        return false;
+                    }
+                    any_bias = true;
+                }
             }
             if (any_bias) out.bias = weights_arena.reserve<float>(size_t(R_tot));
             return true;
         };
 
+        const size_t conv1_elems_req = size_t(D) * size_t(arch.n_mels) * 3ULL;
+        const size_t conv2_elems_req = size_t(D) * size_t(D) * 3ULL;
+        const size_t enc_pos_elems_req = size_t(arch.n_audio_ctx) * size_t(D);
+        const size_t dec_pos_elems_req = size_t(arch.n_text_ctx) * size_t(D);
+        const size_t mel_flt_elems_req = 128ULL * 201ULL;
+
         auto layout_weights_pass = [&]() -> bool {
             const Sph3RawEntry *c1 = find_raw("encoder.conv1.weight");
             const Sph3RawEntry *c2 = find_raw("encoder.conv2.weight");
-            const Sph3RawEntry *ep = find_raw("encoder.positional_embedding");
-            const Sph3RawEntry *dp = find_raw("decoder.positional_embedding");
-            const Sph3RawEntry *mf = find_raw("mel_filters_128");
-            d_conv1_w = weights_arena.reserve<half>(c1->nbytes / 2);
+            if (c1->nbytes != conv1_elems_req * sizeof(half) ||
+                c2->nbytes != conv2_elems_req * sizeof(half)) {
+                err = "Malformed conv stem tensor byte size in .sph header";
+                return false;
+            }
+            d_conv1_w = weights_arena.reserve<half>(conv1_elems_req);
             d_conv1_b = weights_arena.reserve<float>(size_t(D));
-            d_conv2_w = weights_arena.reserve<half>(c2->nbytes / 2);
+            d_conv2_w = weights_arena.reserve<half>(conv2_elems_req);
             d_conv2_b = weights_arena.reserve<float>(size_t(D));
-            d_enc_pos = weights_arena.reserve<half>(ep->nbytes / 2);
-            d_dec_pos = weights_arena.reserve<half>(dp->nbytes / 2);
+            d_enc_pos = weights_arena.reserve<half>(enc_pos_elems_req);
+            d_dec_pos = weights_arena.reserve<half>(dec_pos_elems_req);
             d_enc_ln_post_w = weights_arena.reserve<float>(size_t(D));
             d_enc_ln_post_b = weights_arena.reserve<float>(size_t(D));
             d_dec_ln_w = weights_arena.reserve<float>(size_t(D));
             d_dec_ln_b = weights_arena.reserve<float>(size_t(D));
-            d_mel_filters_128 = weights_arena.reserve<float>(mf->nbytes / 4);
+            d_mel_filters_128 = weights_arena.reserve<float>(mel_flt_elems_req);
 
-            if (!layout_q_single("decoder.token_embedding.weight", tok_emb, false)) return false;
-            if (tok_emb.R != arch.n_vocab || tok_emb.C != D) {
-                err = "decoder.token_embedding.weight dimensions do not match arch";
-                return false;
-            }
-            const Sph3RawEntry *pi0_e = find_raw("pi0_tail_importance");
-            if (c1->nbytes != size_t(D) * size_t(arch.n_mels) * 3ULL * 2ULL ||
-                c2->nbytes != size_t(D) * size_t(D) * 3ULL * 2ULL ||
-                ep->nbytes < size_t(arch.n_audio_ctx) * size_t(D) * 2ULL ||
-                dp->nbytes < size_t(arch.n_text_ctx) * size_t(D) * 2ULL ||
-                mf->nbytes < 128ULL * 201ULL * 4ULL ||
-                pi0_e->nbytes < size_t(arch.n_audio_ctx) * sizeof(float)) {
-                err = "Malformed stem or asset tensor byte size in .sph header";
-                return false;
-            }
+            if (!layout_q_single("decoder.token_embedding.weight", tok_emb, false, arch.n_vocab, D)) return false;
 
+            const size_t d_f32_bytes = size_t(D) * sizeof(float);
             for (int i = 0; i < NL_enc; ++i) {
                 std::string p = "encoder.blocks." + std::to_string(i);
                 GpuEncBlock &b = enc_blocks[size_t(i)];
-                if (!check_req_raw(p + ".attn_ln.weight") || !check_req_raw(p + ".attn_ln.bias") ||
-                    !check_req_raw(p + ".mlp_ln.weight") || !check_req_raw(p + ".mlp_ln.bias")) return false;
+                if (!check_req_raw(p + ".attn_ln.weight", d_f32_bytes) || !check_req_raw(p + ".attn_ln.bias", d_f32_bytes) ||
+                    !check_req_raw(p + ".mlp_ln.weight", d_f32_bytes) || !check_req_raw(p + ".mlp_ln.bias", d_f32_bytes)) return false;
                 b.attn_ln_w = weights_arena.reserve<float>(size_t(D));
                 b.attn_ln_b = weights_arena.reserve<float>(size_t(D));
                 b.mlp_ln_w = weights_arena.reserve<float>(size_t(D));
                 b.mlp_ln_b = weights_arena.reserve<float>(size_t(D));
                 bool fused = false;
-                if (!layout_q_fused({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv, fused)) return false;
+                if (!layout_q_fused({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv, fused, D, D)) return false;
                 if (!fused) {
-                    if (!layout_q_single(p + ".attn.query.weight", b.q, true) ||
-                        !layout_q_single(p + ".attn.key.weight", b.k, false) ||
-                        !layout_q_single(p + ".attn.value.weight", b.v, true)) return false;
+                    if (!layout_q_single(p + ".attn.query.weight", b.q, true, D, D) ||
+                        !layout_q_single(p + ".attn.key.weight", b.k, false, D, D) ||
+                        !layout_q_single(p + ".attn.value.weight", b.v, true, D, D)) return false;
                 }
-                if (!layout_q_single(p + ".attn.out.weight", b.o, true) ||
-                    !layout_q_single(p + ".mlp1.weight", b.mlp1, true) ||
-                    !layout_q_single(p + ".mlp2.weight", b.mlp2, true)) return false;
+                if (!layout_q_single(p + ".attn.out.weight", b.o, true, D, D) ||
+                    !layout_q_single(p + ".mlp1.weight", b.mlp1, true, FFN_exp, D) ||
+                    !layout_q_single(p + ".mlp2.weight", b.mlp2, true, D, FFN_exp)) return false;
             }
 
             for (int i = 0; i < NL_dec; ++i) {
                 std::string p = "decoder.blocks." + std::to_string(i);
                 GpuDecBlock &b = dec_blocks[size_t(i)];
-                if (!check_req_raw(p + ".attn_ln.weight") || !check_req_raw(p + ".attn_ln.bias") ||
-                    !check_req_raw(p + ".cross_attn_ln.weight") || !check_req_raw(p + ".cross_attn_ln.bias") ||
-                    !check_req_raw(p + ".mlp_ln.weight") || !check_req_raw(p + ".mlp_ln.bias")) return false;
+                if (!check_req_raw(p + ".attn_ln.weight", d_f32_bytes) || !check_req_raw(p + ".attn_ln.bias", d_f32_bytes) ||
+                    !check_req_raw(p + ".cross_attn_ln.weight", d_f32_bytes) || !check_req_raw(p + ".cross_attn_ln.bias", d_f32_bytes) ||
+                    !check_req_raw(p + ".mlp_ln.weight", d_f32_bytes) || !check_req_raw(p + ".mlp_ln.bias", d_f32_bytes)) return false;
                 b.attn_ln_w = weights_arena.reserve<float>(size_t(D));
                 b.attn_ln_b = weights_arena.reserve<float>(size_t(D));
                 b.ca_ln_w = weights_arena.reserve<float>(size_t(D));
@@ -454,22 +484,22 @@ public:
                 b.mlp_ln_w = weights_arena.reserve<float>(size_t(D));
                 b.mlp_ln_b = weights_arena.reserve<float>(size_t(D));
                 bool fused_qkv = false, fused_cakv = false;
-                if (!layout_q_fused({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv, fused_qkv)) return false;
+                if (!layout_q_fused({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv, fused_qkv, D, D)) return false;
                 if (!fused_qkv) {
-                    if (!layout_q_single(p + ".attn.query.weight", b.q, true) ||
-                        !layout_q_single(p + ".attn.key.weight", b.k, false) ||
-                        !layout_q_single(p + ".attn.value.weight", b.v, true)) return false;
+                    if (!layout_q_single(p + ".attn.query.weight", b.q, true, D, D) ||
+                        !layout_q_single(p + ".attn.key.weight", b.k, false, D, D) ||
+                        !layout_q_single(p + ".attn.value.weight", b.v, true, D, D)) return false;
                 }
-                if (!layout_q_single(p + ".attn.out.weight", b.o, true) ||
-                    !layout_q_single(p + ".cross_attn.query.weight", b.ca_q, true)) return false;
-                if (!layout_q_fused({p + ".cross_attn.key.weight", p + ".cross_attn.value.weight"}, b.ca_kv, fused_cakv)) return false;
+                if (!layout_q_single(p + ".attn.out.weight", b.o, true, D, D) ||
+                    !layout_q_single(p + ".cross_attn.query.weight", b.ca_q, true, D, D)) return false;
+                if (!layout_q_fused({p + ".cross_attn.key.weight", p + ".cross_attn.value.weight"}, b.ca_kv, fused_cakv, D, D)) return false;
                 if (!fused_cakv) {
-                    if (!layout_q_single(p + ".cross_attn.key.weight", b.ca_k, false) ||
-                        !layout_q_single(p + ".cross_attn.value.weight", b.ca_v, true)) return false;
+                    if (!layout_q_single(p + ".cross_attn.key.weight", b.ca_k, false, D, D) ||
+                        !layout_q_single(p + ".cross_attn.value.weight", b.ca_v, true, D, D)) return false;
                 }
-                if (!layout_q_single(p + ".cross_attn.out.weight", b.ca_o, true) ||
-                    !layout_q_single(p + ".mlp1.weight", b.mlp1, true) ||
-                    !layout_q_single(p + ".mlp2.weight", b.mlp2, true)) return false;
+                if (!layout_q_single(p + ".cross_attn.out.weight", b.ca_o, true, D, D) ||
+                    !layout_q_single(p + ".mlp1.weight", b.mlp1, true, FFN_exp, D) ||
+                    !layout_q_single(p + ".mlp2.weight", b.mlp2, true, D, FFN_exp)) return false;
             }
             return true;
         };
@@ -575,21 +605,22 @@ public:
             return true;
         };
 
-        auto upload_raw = [&](const std::string &nm, void *dst_gpu) -> bool {
+        auto upload_raw = [&](const std::string &nm, void *dst_gpu, size_t copy_bytes) -> bool {
             const Sph3RawEntry *re = find_raw(nm);
-            if (!re) { err = "Missing raw tensor: " + nm; return false; }
-            if (!stream_to_gpu(re->offset, re->nbytes, dst_gpu)) { err = "[" + nm + "] " + err; return false; }
+            if (!re || re->nbytes < copy_bytes) { err = "Missing or truncated raw tensor: " + nm; return false; }
+            if (!stream_to_gpu(re->offset, copy_bytes, dst_gpu)) { err = "[" + nm + "] " + err; return false; }
             return true;
         };
 
         auto upload_conv_w = [&](const std::string &nm, half *dst_gpu, int C_out, int C_in) -> bool {
             const Sph3RawEntry *re = find_raw(nm);
-            if (!re) { err = "Missing raw tensor: " + nm; return false; }
+            const size_t need_b = size_t(C_out) * size_t(C_in) * 3ULL * sizeof(half);
+            if (!re || re->nbytes != need_b) { err = "Missing or malformed conv tensor: " + nm; return false; }
             if (re->shape.size() == 3 && re->shape[1] == 3) {
-                if (!stream_to_gpu(re->offset, re->nbytes, dst_gpu)) { err = "[" + nm + "] " + err; return false; }
+                if (!stream_to_gpu(re->offset, need_b, dst_gpu)) { err = "[" + nm + "] " + err; return false; }
                 return true;
             }
-            if (!stream_to_gpu(re->offset, re->nbytes, d_w_scratch)) { err = "[" + nm + "] " + err; return false; }
+            if (!stream_to_gpu(re->offset, need_b, d_w_scratch)) { err = "[" + nm + "] " + err; return false; }
             int64_t tot = int64_t(C_out) * C_in * 3;
             int blk = 256;
             transpose_conv_k3_kernel<<<int((tot + blk - 1) / blk), blk, 0, stream>>>(d_w_scratch, dst_gpu, C_out, C_in);
@@ -609,12 +640,14 @@ public:
 
         auto upload_q_single = [&](const std::string &wnm, GpuLinearQ &lq) -> bool {
             const Sph3QuantEntry *qe = find_q(wnm);
-            if (!stream_to_gpu(qe->off_w, qe->len_w, lq.w)) { err = "[" + wnm + ".w] " + err; return false; }
-            if (!stream_to_gpu(qe->off_sc, qe->len_sc, lq.sc)) { err = "[" + wnm + ".sc] " + err; return false; }
+            const size_t wb = size_t(qe->R) * size_t(qe->is_i8 ? qe->C : (qe->C / 2));
+            const size_t sc_b = size_t(qe->R) * size_t(qe->C / 64) * sizeof(half);
+            if (!stream_to_gpu(qe->off_w, wb, lq.w)) { err = "[" + wnm + ".w] " + err; return false; }
+            if (!stream_to_gpu(qe->off_sc, sc_b, lq.sc)) { err = "[" + wnm + ".sc] " + err; return false; }
             if (qe->is_i8 && !permute_i8_gpu(static_cast<int8_t *>(lq.w), qe->R, qe->C)) return false;
             if (lq.bias) {
                 std::string bnm = wnm.substr(0, wnm.size() - 7) + ".bias";
-                if (!upload_raw(bnm, lq.bias)) return false;
+                if (!upload_raw(bnm, lq.bias, size_t(qe->R) * sizeof(float))) return false;
             }
             return true;
         };
@@ -627,14 +660,14 @@ public:
                 size_t row_stride_sc = size_t(qe->C / 64);
                 uint8_t *dst_w = static_cast<uint8_t *>(fused_out.w) + row_off * row_stride_w;
                 half *dst_sc = fused_out.sc + row_off * row_stride_sc;
-                if (!stream_to_gpu(qe->off_w, qe->len_w, dst_w)) { err = "[fused:" + wnm + ".w] " + err; return false; }
-                if (!stream_to_gpu(qe->off_sc, qe->len_sc, dst_sc)) { err = "[fused:" + wnm + ".sc] " + err; return false; }
+                if (!stream_to_gpu(qe->off_w, size_t(qe->R) * row_stride_w, dst_w)) { err = "[fused:" + wnm + ".w] " + err; return false; }
+                if (!stream_to_gpu(qe->off_sc, size_t(qe->R) * row_stride_sc * sizeof(half), dst_sc)) { err = "[fused:" + wnm + ".sc] " + err; return false; }
                 if (qe->is_i8 && !permute_i8_gpu(reinterpret_cast<int8_t *>(dst_w), qe->R, qe->C)) return false;
                 if (fused_out.bias) {
                     std::string bnm = wnm.substr(0, wnm.size() - 7) + ".bias";
                     float *dst_b = fused_out.bias + row_off;
                     if (find_raw(bnm)) {
-                        if (!upload_raw(bnm, dst_b)) return false;
+                        if (!upload_raw(bnm, dst_b, size_t(qe->R) * sizeof(float))) return false;
                     } else {
                         CHECK_CUDA_ERR(cudaMemsetAsync(dst_b, 0, size_t(qe->R) * sizeof(float), stream), err);
                     }
@@ -646,8 +679,8 @@ public:
 
         // Load small host metadata (pi0_tail_importance, multilingual_tiktoken)
         const Sph3RawEntry *pi0_e = find_raw("pi0_tail_importance");
-        pi0_tail_imp.resize(pi0_e->nbytes / sizeof(float));
-        if (!reader.pread_exact(reader.data_base + pi0_e->offset, pi0_tail_imp.data(), pi0_e->nbytes)) {
+        pi0_tail_imp.resize(size_t(arch.n_audio_ctx));
+        if (!reader.pread_exact(reader.data_base + pi0_e->offset, pi0_tail_imp.data(), size_t(arch.n_audio_ctx) * sizeof(float))) {
             free_stage(); err = "Failed reading pi0_tail_importance"; return false;
         }
         const Sph3RawEntry *tik_e = find_raw("multilingual_tiktoken");
@@ -658,28 +691,29 @@ public:
         tokenizer.init_from_bytes(tik_buf.data(), tik_buf.size(), arch.num_languages);
         std::vector<uint8_t>().swap(tik_buf);
 
-        // Stream all GPU tensors
+        // Stream all GPU tensors (strictly bounded by reserved byte sizes!)
+        const size_t d_f32_bytes = size_t(D) * sizeof(float);
         bool ok_up = true;
         ok_up = ok_up && upload_conv_w("encoder.conv1.weight", d_conv1_w, D, arch.n_mels);
-        ok_up = ok_up && upload_raw("encoder.conv1.bias", d_conv1_b);
+        ok_up = ok_up && upload_raw("encoder.conv1.bias", d_conv1_b, d_f32_bytes);
         ok_up = ok_up && upload_conv_w("encoder.conv2.weight", d_conv2_w, D, D);
-        ok_up = ok_up && upload_raw("encoder.conv2.bias", d_conv2_b);
-        ok_up = ok_up && upload_raw("encoder.positional_embedding", d_enc_pos);
-        ok_up = ok_up && upload_raw("encoder.ln_post.weight", d_enc_ln_post_w);
-        ok_up = ok_up && upload_raw("encoder.ln_post.bias", d_enc_ln_post_b);
-        ok_up = ok_up && upload_raw("decoder.positional_embedding", d_dec_pos);
-        ok_up = ok_up && upload_raw("decoder.ln.weight", d_dec_ln_w);
-        ok_up = ok_up && upload_raw("decoder.ln.bias", d_dec_ln_b);
-        ok_up = ok_up && upload_raw("mel_filters_128", d_mel_filters_128);
+        ok_up = ok_up && upload_raw("encoder.conv2.bias", d_conv2_b, d_f32_bytes);
+        ok_up = ok_up && upload_raw("encoder.positional_embedding", d_enc_pos, enc_pos_elems_req * sizeof(half));
+        ok_up = ok_up && upload_raw("encoder.ln_post.weight", d_enc_ln_post_w, d_f32_bytes);
+        ok_up = ok_up && upload_raw("encoder.ln_post.bias", d_enc_ln_post_b, d_f32_bytes);
+        ok_up = ok_up && upload_raw("decoder.positional_embedding", d_dec_pos, dec_pos_elems_req * sizeof(half));
+        ok_up = ok_up && upload_raw("decoder.ln.weight", d_dec_ln_w, d_f32_bytes);
+        ok_up = ok_up && upload_raw("decoder.ln.bias", d_dec_ln_b, d_f32_bytes);
+        ok_up = ok_up && upload_raw("mel_filters_128", d_mel_filters_128, mel_flt_elems_req * sizeof(float));
         ok_up = ok_up && upload_q_single("decoder.token_embedding.weight", tok_emb);
 
         for (int i = 0; i < NL_enc && ok_up; ++i) {
             std::string p = "encoder.blocks." + std::to_string(i);
             GpuEncBlock &b = enc_blocks[size_t(i)];
-            ok_up = ok_up && upload_raw(p + ".attn_ln.weight", b.attn_ln_w);
-            ok_up = ok_up && upload_raw(p + ".attn_ln.bias", b.attn_ln_b);
-            ok_up = ok_up && upload_raw(p + ".mlp_ln.weight", b.mlp_ln_w);
-            ok_up = ok_up && upload_raw(p + ".mlp_ln.bias", b.mlp_ln_b);
+            ok_up = ok_up && upload_raw(p + ".attn_ln.weight", b.attn_ln_w, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".attn_ln.bias", b.attn_ln_b, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".mlp_ln.weight", b.mlp_ln_w, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".mlp_ln.bias", b.mlp_ln_b, d_f32_bytes);
             if (b.qkv.valid) {
                 ok_up = ok_up && upload_q_parts({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv);
             } else {
@@ -695,12 +729,12 @@ public:
         for (int i = 0; i < NL_dec && ok_up; ++i) {
             std::string p = "decoder.blocks." + std::to_string(i);
             GpuDecBlock &b = dec_blocks[size_t(i)];
-            ok_up = ok_up && upload_raw(p + ".attn_ln.weight", b.attn_ln_w);
-            ok_up = ok_up && upload_raw(p + ".attn_ln.bias", b.attn_ln_b);
-            ok_up = ok_up && upload_raw(p + ".cross_attn_ln.weight", b.ca_ln_w);
-            ok_up = ok_up && upload_raw(p + ".cross_attn_ln.bias", b.ca_ln_b);
-            ok_up = ok_up && upload_raw(p + ".mlp_ln.weight", b.mlp_ln_w);
-            ok_up = ok_up && upload_raw(p + ".mlp_ln.bias", b.mlp_ln_b);
+            ok_up = ok_up && upload_raw(p + ".attn_ln.weight", b.attn_ln_w, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".attn_ln.bias", b.attn_ln_b, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".cross_attn_ln.weight", b.ca_ln_w, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".cross_attn_ln.bias", b.ca_ln_b, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".mlp_ln.weight", b.mlp_ln_w, d_f32_bytes);
+            ok_up = ok_up && upload_raw(p + ".mlp_ln.bias", b.mlp_ln_b, d_f32_bytes);
             if (b.qkv.valid) {
                 ok_up = ok_up && upload_q_parts({p + ".attn.query.weight", p + ".attn.key.weight", p + ".attn.value.weight"}, b.qkv);
             } else {
@@ -2242,10 +2276,18 @@ struct CuckooCudaHandle {
 extern "C" {
 
 int cuckoo_cuda_self_test(int device_id, char *report_buf, size_t report_buf_sz) {
-    std::string rep;
-    bool ok = cuckoo_cuda::run_self_test_impl(device_id, rep);
-    cuckoo_cuda::set_err(report_buf, report_buf_sz, rep);
-    return ok ? 0 : 1;
+    try {
+        std::string rep;
+        bool ok = cuckoo_cuda::run_self_test_impl(device_id, rep);
+        cuckoo_cuda::set_err(report_buf, report_buf_sz, rep);
+        return ok ? 0 : 1;
+    } catch (const std::exception &e) {
+        cuckoo_cuda::set_err(report_buf, report_buf_sz, std::string("Exception: ") + e.what());
+        return 1;
+    } catch (...) {
+        cuckoo_cuda::set_err(report_buf, report_buf_sz, "Unknown exception in cuckoo_cuda_self_test");
+        return 1;
+    }
 }
 
 int cuckoo_cuda_create(const char *sph_path, int device_id, CuckooCudaHandle **out_handle, char *err_buf, size_t err_buf_sz) {
@@ -2253,15 +2295,23 @@ int cuckoo_cuda_create(const char *sph_path, int device_id, CuckooCudaHandle **o
         cuckoo_cuda::set_err(err_buf, err_buf_sz, "Null argument to cuckoo_cuda_create");
         return 1;
     }
-    auto h = std::make_unique<CuckooCudaHandle>();
-    h->impl = std::make_unique<cuckoo_cuda::CuckooWhisperCUDA>();
-    std::string err;
-    if (!h->impl->load(sph_path, device_id, err)) {
-        cuckoo_cuda::set_err(err_buf, err_buf_sz, err);
+    try {
+        auto h = std::make_unique<CuckooCudaHandle>();
+        h->impl = std::make_unique<cuckoo_cuda::CuckooWhisperCUDA>();
+        std::string err;
+        if (!h->impl->load(sph_path, device_id, err)) {
+            cuckoo_cuda::set_err(err_buf, err_buf_sz, err);
+            return 1;
+        }
+        *out_handle = h.release();
+        return 0;
+    } catch (const std::exception &e) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, std::string("Exception: ") + e.what());
+        return 1;
+    } catch (...) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, "Unknown exception in cuckoo_cuda_create");
         return 1;
     }
-    *out_handle = h.release();
-    return 0;
 }
 
 void cuckoo_cuda_destroy(CuckooCudaHandle *handle) {
@@ -2301,11 +2351,19 @@ int cuckoo_cuda_transcribe_wav_json(
         cuckoo_cuda::set_err(err_buf, err_buf_sz, "Null argument");
         return 1;
     }
-    std::string s_lang = lang ? lang : "auto";
-    std::string s_task = task ? task : "transcribe";
-    auto r = handle->impl->transcribe_wav(wav_path, s_lang, s_task, use_pi0 != 0, max_tokens, experimental_silence_split != 0);
-    double pk = double(handle->impl->peak_vram_alloc_bytes) / (1024.0 * 1024.0 * 1024.0);
-    return export_json_result(r, s_task, pk, out_json_str, err_buf, err_buf_sz);
+    try {
+        std::string s_lang = lang ? lang : "auto";
+        std::string s_task = task ? task : "transcribe";
+        auto r = handle->impl->transcribe_wav(wav_path, s_lang, s_task, use_pi0 != 0, max_tokens, experimental_silence_split != 0);
+        double pk = double(handle->impl->peak_vram_alloc_bytes) / (1024.0 * 1024.0 * 1024.0);
+        return export_json_result(r, s_task, pk, out_json_str, err_buf, err_buf_sz);
+    } catch (const std::exception &e) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, std::string("Exception: ") + e.what());
+        return 1;
+    } catch (...) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, "Unknown exception in cuckoo_cuda_transcribe_wav_json");
+        return 1;
+    }
 }
 
 int cuckoo_cuda_transcribe_pcm_json(
@@ -2317,12 +2375,21 @@ int cuckoo_cuda_transcribe_pcm_json(
         cuckoo_cuda::set_err(err_buf, err_buf_sz, "Null argument");
         return 1;
     }
-    std::string s_lang = lang ? lang : "auto";
-    std::string s_task = task ? task : "transcribe";
-    std::vector<float> wav(samples, samples + n_samples);
-    auto r = handle->impl->transcribe_pcm(wav, s_lang, s_task, use_pi0 != 0, max_tokens, experimental_silence_split != 0);
-    double pk = double(handle->impl->peak_vram_alloc_bytes) / (1024.0 * 1024.0 * 1024.0);
-    return export_json_result(r, s_task, pk, out_json_str, err_buf, err_buf_sz);
+    try {
+        std::string s_lang = lang ? lang : "auto";
+        std::string s_task = task ? task : "transcribe";
+        std::vector<float> wav;
+        if (n_samples > 0) wav.assign(samples, samples + n_samples);
+        auto r = handle->impl->transcribe_pcm(wav, s_lang, s_task, use_pi0 != 0, max_tokens, experimental_silence_split != 0);
+        double pk = double(handle->impl->peak_vram_alloc_bytes) / (1024.0 * 1024.0 * 1024.0);
+        return export_json_result(r, s_task, pk, out_json_str, err_buf, err_buf_sz);
+    } catch (const std::exception &e) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, std::string("Exception: ") + e.what());
+        return 1;
+    } catch (...) {
+        cuckoo_cuda::set_err(err_buf, err_buf_sz, "Unknown exception in cuckoo_cuda_transcribe_pcm_json");
+        return 1;
+    }
 }
 
 void cuckoo_cuda_free_str(char *p) {

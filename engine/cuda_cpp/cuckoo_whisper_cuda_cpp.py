@@ -12,13 +12,17 @@ from __future__ import annotations
 import ctypes
 import json
 import os
-import shutil
-import subprocess
+import sys
 import wave
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from engine.vad import decode_audio_16k  # noqa: E402
 
 SAMPLE_RATE = 16000
 
@@ -98,16 +102,23 @@ def _bind_lib(lib_path: str | Path | None = None) -> ctypes.CDLL:
 def parse_cuda_device_id(device: str | int | None) -> int:
     if device is None or device in ("auto", "cuda"):
         return 0
+    if isinstance(device, bool):
+        raise ValueError(f"Invalid CUDA device: {device!r}")
     if isinstance(device, int):
-        return device
-    s = str(device).strip().lower()
-    if s.startswith("cuda:"):
-        return int(s.split(":", 1)[1])
-    return int(s)
+        dev_id = device
+    else:
+        s = str(device).strip().lower()
+        if s.startswith("cuda:"):
+            dev_id = int(s.split(":", 1)[1])
+        else:
+            dev_id = int(s)
+    if dev_id < 0 or dev_id > 63:
+        raise ValueError(f"CUDA device index out of range (0..63): {dev_id}")
+    return dev_id
 
 
 def _is_native_16k_mono_wav(p: Path) -> bool:
-    if p.suffix.lower() != ".wav":
+    if p.suffix.lower() != ".wav" or not p.is_file():
         return False
     try:
         with wave.open(str(p), "rb") as wf:
@@ -117,20 +128,7 @@ def _is_native_16k_mono_wav(p: Path) -> bool:
 
 
 def _load_audio_mono_16k_np(audio: str | Path | np.ndarray) -> np.ndarray:
-    if isinstance(audio, np.ndarray):
-        return np.ascontiguousarray(audio.astype(np.float32, copy=False).reshape(-1))
-    p = Path(audio)
-    if not p.exists():
-        raise FileNotFoundError(f"Audio file not found: {p}")
-    if shutil.which("ffmpeg") is None:
-        raise RuntimeError(f"ffmpeg is required to decode non-16kHz/compressed audio file: {p}")
-    proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-threads", "0", "-i", str(p), "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SAMPLE_RATE), "-"],
-        capture_output=True, check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed on {p}:\n{proc.stderr.decode('utf-8', errors='replace')}")
-    return np.ascontiguousarray(np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0)
+    return decode_audio_16k(audio)
 
 
 def run_cuda_cpp_self_test(device: str | int | None = None, lib_path: str | Path | None = None) -> str:
@@ -170,6 +168,12 @@ class CuckooWhisperCudaCPP:
             self._lib.cuckoo_cuda_destroy(self._handle)
             self._handle = ctypes.c_void_p()
 
+    def __enter__(self) -> "CuckooWhisperCudaCPP":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
     def __del__(self) -> None:
         self.close()
 
@@ -184,20 +188,37 @@ class CuckooWhisperCudaCPP:
     ) -> dict[str, Any]:
         if not self._handle:
             raise RuntimeError("CuckooWhisperCudaCPP handle has been closed")
+        if task not in ("transcribe", "translate"):
+            raise ValueError(f"Unsupported task {task!r} (expected 'transcribe' or 'translate')")
+        if int(max_tok) < 1 or int(max_tok) > 448:
+            raise ValueError(f"max_tok must be in 1..448, got {max_tok}")
         lang_b = os.fsencode(language or "auto")
         task_b = os.fsencode(task)
         json_ptr = ctypes.c_void_p()
         err_buf = ctypes.create_string_buffer(1024)
 
-        if isinstance(audio, (str, Path)) and _is_native_16k_mono_wav(Path(audio)):
+        if isinstance(audio, (str, Path)) and Path(audio).is_file() and Path(audio).suffix.lower() == ".wav":
+            # C++17 reader handles all valid RIFF/WAVE variants directly (and raises ValueError on invalid WAV headers via decode_audio_16k fallback)
             rc = self._lib.cuckoo_cuda_transcribe_wav_json(
                 self._handle, os.fsencode(str(audio)), lang_b, task_b,
                 int(bool(pi0)), int(max_tok), int(bool(experimental_silence_split)),
                 ctypes.byref(json_ptr), err_buf, len(err_buf),
             )
+            if rc != 0:
+                msg = err_buf.value.decode("utf-8", errors="replace")
+                if "Unsupported WAV" in msg or "Unsupported language" in msg or "exceeds" in msg:
+                    raise ValueError(msg)
+                # Non-RIFF file with .wav extension: try decode_audio_16k (soundfile/ffmpeg)
+                pcm = _load_audio_mono_16k_np(audio)
+                pcm_ptr = pcm.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) if pcm.size > 0 else None
+                rc = self._lib.cuckoo_cuda_transcribe_pcm_json(
+                    self._handle, pcm_ptr, ctypes.c_size_t(pcm.size), lang_b, task_b,
+                    int(bool(pi0)), int(max_tok), int(bool(experimental_silence_split)),
+                    ctypes.byref(json_ptr), err_buf, len(err_buf),
+                )
         else:
             pcm = _load_audio_mono_16k_np(audio)
-            pcm_ptr = pcm.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+            pcm_ptr = pcm.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) if pcm.size > 0 else None
             rc = self._lib.cuckoo_cuda_transcribe_pcm_json(
                 self._handle, pcm_ptr, ctypes.c_size_t(pcm.size), lang_b, task_b,
                 int(bool(pi0)), int(max_tok), int(bool(experimental_silence_split)),
@@ -206,6 +227,8 @@ class CuckooWhisperCudaCPP:
 
         if rc != 0 or not json_ptr:
             msg = err_buf.value.decode("utf-8", errors="replace")
+            if "Unsupported language" in msg or "Unsupported WAV" in msg:
+                raise ValueError(msg)
             raise RuntimeError(f"Cuckoo CUDA transcription failed: {msg}")
         try:
             raw = ctypes.cast(json_ptr, ctypes.c_char_p).value.decode("utf-8", errors="replace")

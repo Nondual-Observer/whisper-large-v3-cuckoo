@@ -35,11 +35,9 @@ import base64
 import json
 import math
 import os
-import shutil
 import struct
-import subprocess
+import sys
 import time
-import wave
 import zlib
 from pathlib import Path
 from typing import Any
@@ -48,6 +46,11 @@ import numpy as np
 import tiktoken
 import torch
 import torch.nn.functional as F
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from engine.vad import decode_audio_16k  # noqa: E402
 
 try:
     import triton
@@ -546,44 +549,8 @@ def build_tiktoken_from_bytes(raw_bytes: bytes, num_languages: int = 100) -> tik
 
 def load_audio_mono_16k_np(audio: str | Path | np.ndarray | torch.Tensor) -> np.ndarray:
     if isinstance(audio, torch.Tensor):
-        return audio.detach().float().cpu().numpy().reshape(-1)
-    if isinstance(audio, np.ndarray):
-        return audio.astype(np.float32, copy=False).reshape(-1)
-    p = Path(audio)
-    if not p.exists():
-        raise FileNotFoundError(f"Audio file not found: {p}")
-    if p.suffix.lower() == ".wav":
-        try:
-            with wave.open(str(p), "rb") as wf:
-                sr = wf.getframerate()
-                ch = wf.getnchannels()
-                sw = wf.getsampwidth()
-                raw = wf.readframes(wf.getnframes())
-            if sw == 2:
-                pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-                if ch > 1:
-                    pcm = pcm.reshape(-1, ch).mean(axis=1)
-                if sr == SAMPLE_RATE:
-                    return pcm
-                if shutil.which("ffmpeg") is None:
-                    n_out = int(round(len(pcm) * SAMPLE_RATE / float(sr)))
-                    return np.interp(
-                        np.linspace(0.0, len(pcm) - 1, n_out),
-                        np.arange(len(pcm), dtype=np.float64),
-                        pcm,
-                    ).astype(np.float32)
-        except wave.Error:
-            pass
-    if shutil.which("ffmpeg") is None:
-        raise RuntimeError(f"ffmpeg is required to decode non-16kHz/compressed audio file: {p}")
-    proc = subprocess.run(
-        ["ffmpeg", "-nostdin", "-threads", "0", "-i", str(p), "-f", "s16le", "-ac", "1", "-acodec", "pcm_s16le", "-ar", str(SAMPLE_RATE), "-"],
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed on {p}:\n{proc.stderr.decode('utf-8', errors='replace')}")
-    return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+        return decode_audio_16k(audio.detach().float().cpu().numpy())
+    return decode_audio_16k(audio)
 
 
 def _pick_u4_gemv_cfg(R: int, K: int) -> tuple[int, int, int]:
@@ -800,6 +767,8 @@ class CuckooWhisperTorch:
         perm_t = torch.from_numpy(PERM64_NP).to(self.device)
 
         sph_p = Path(sph_path)
+        if not sph_p.is_file():
+            raise ValueError(f"SPH3V30 path is not a regular file: {sph_p}")
         file_size = sph_p.stat().st_size
         with sph_p.open("rb") as f:
             pre = f.read(16)
@@ -807,13 +776,13 @@ class CuckooWhisperTorch:
                 raise ValueError(f"Truncated SPH3V30 container: {sph_p}")
             magic = pre[:8]
             ver, hlen = struct.unpack("<II", pre[8:16])
-            if magic != SPH3_MAGIC or ver != 3 or hlen == 0 or (16 + hlen) > file_size:
+            if magic != SPH3_MAGIC or ver != 3 or hlen == 0 or hlen > (64 << 20) or (16 + hlen) > file_size:
                 raise ValueError(f"Invalid SPH3V30 container header: magic={magic!r} ver={ver} hlen={hlen}")
             try:
                 self.header = json.loads(f.read(hlen).decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
                 raise ValueError(f"Corrupt SPH3V30 JSON header in {sph_p}: {exc}") from exc
-            if "toc" not in self.header or "arch" not in self.header or "lut16" not in self.header:
+            if not isinstance(self.header, dict) or "toc" not in self.header or "arch" not in self.header or "lut16" not in self.header:
                 raise ValueError(f"Incomplete SPH3V30 header fields in {sph_p}")
 
             dbase = 16 + hlen
@@ -839,6 +808,8 @@ class CuckooWhisperTorch:
             ):
                 raise ValueError(f"Unsupported Whisper architecture metadata in {sph_p}: {self.arch}")
             lut_np = np.array(self.header["lut16"], dtype=np.float32)
+            if lut_np.shape != (16,) or not bool(np.all(np.isfinite(lut_np))):
+                raise ValueError(f"Invalid SPH3V30 lut16 codebook in {sph_p}")
             self.lut_f32 = torch.from_numpy(lut_np).to(device=self.device, dtype=torch.float32).contiguous()
             idx_b = np.arange(256, dtype=np.uint8)
             lut256_np = np.stack([lut_np[idx_b & 0x0F], lut_np[idx_b >> 4]], axis=-1)
@@ -1641,10 +1612,26 @@ class CuckooWhisperTorch:
         experimental_silence_split: bool = False,
         without_timestamps: bool = False,
     ) -> dict[str, Any]:
+        if task not in ("transcribe", "translate"):
+            raise ValueError(f"Unsupported task {task!r} (expected 'transcribe' or 'translate')")
+        if int(max_tok) < 1 or int(max_tok) > 448:
+            raise ValueError(f"max_tok must be in 1..448, got {max_tok}")
         wav_np = load_audio_mono_16k_np(audio)
         duration_s = round(len(wav_np) / float(SAMPLE_RATE), 3)
         lang_code = normalize_language(language)
         lang_prob = 1.0
+        if wav_np.size == 0:
+            return {
+                "text": "",
+                "language": lang_code or "en",
+                "language_prob": lang_prob,
+                "task": task,
+                "duration_s": 0.0,
+                "segments": [],
+                "gen_ids": [],
+                "t_enc_ms": 0.0,
+                "t_dec_ms": 0.0,
+            }
 
         tot_enc_ms = 0.0
         tot_dec_ms = 0.0

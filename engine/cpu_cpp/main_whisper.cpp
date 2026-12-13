@@ -294,6 +294,19 @@ static int run_unit_tests() {
             std::fprintf(stderr, "FAIL sanitize_utf8 check len=%zu exp=%zu\n", clean.size(), expected.size());
             return 1;
         }
+
+        // 9. NaN / +Inf Q8 activation quantization guard (must zero-clamp cleanly without UB)
+        float nan_act[64] = {};
+        nan_act[5] = std::numeric_limits<float>::quiet_NaN();
+        nan_act[19] = std::numeric_limits<float>::infinity();
+        std::vector<cuckoo::ActQ8Block64> q8_eo;
+        std::vector<cuckoo::ActQ8LinBlock64> q8_lin;
+        cuckoo::quantize_act_q8_eo(nan_act, 1, 64, q8_eo);
+        cuckoo::quantize_act_q8_lin(nan_act, 1, 64, q8_lin);
+        if (q8_eo[0].scale != 0.0f || q8_lin[0].scale != 0.0f || q8_lin[0].q[5] != 0) {
+            std::fprintf(stderr, "FAIL Q8 NaN/Inf activation guard\n");
+            return 1;
+        }
     }
 
     std::printf("[PASS] Whisper CPU SIMD (%s): FWHT64=%g | GELU=%g | Q8_0=%g | Q4_LUT16=%g | FP16_MHA=%g | PI0+STFT+NAN+UTF8_OK\n",
@@ -301,15 +314,25 @@ static int run_unit_tests() {
     return 0;
 }
 
+static bool write_text_file(const std::string &path, const std::string &content, std::string &err) {
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs) { err = "Failed to open output file: " + path; return false; }
+    ofs.write(content.data(), std::streamsize(content.size()));
+    if (!ofs) { err = "Failed writing output file: " + path; return false; }
+    return true;
+}
+
 static void print_usage(const char *prog) {
     std::fprintf(stderr,
-                 "Usage: %s --self-test | -m <model.sph> -w <16k_mono.wav> [-l auto|en|ru|...] "
-                 "[--task transcribe|translate] [-t|--threads N] [--max-tokens N] [--no-pi0] [--experimental-silence-split]\n",
+                 "Usage: %s --self-test | -m/--sph <model.sph> -w/--wav/--audio <audio.wav> [-l/--lang auto|en|ru|...] "
+                 "[--task transcribe|translate] [-t|--threads N] [--max-tokens N] [--no-pi0] [--experimental-silence-split] "
+                 "[--out file] [--srt file] [--json file]\n",
                  prog);
 }
 
 int main(int argc, char **argv) {
     std::string sph_path, wav_path, lang = "auto", task = "transcribe";
+    std::string out_path, srt_path, json_path;
     int threads = 0; // 0 = auto: max(2, min(8, hw_threads))
     int max_tokens = 224;
     bool pi0 = true;
@@ -321,14 +344,33 @@ int main(int argc, char **argv) {
         auto need = [&](int k = 1) { return i + k < argc; };
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
         else if (a == "--self-test") do_test = true;
-        else if (a == "-m" && need()) sph_path = argv[++i];
-        else if (a == "-w" && need()) wav_path = argv[++i];
-        else if (a == "-l" && need()) lang = argv[++i];
+        else if ((a == "-m" || a == "--sph") && need()) sph_path = argv[++i];
+        else if ((a == "-w" || a == "--wav" || a == "--audio") && need()) wav_path = argv[++i];
+        else if ((a == "-l" || a == "--lang") && need()) lang = argv[++i];
         else if (a == "--task" && need()) task = argv[++i];
-        else if ((a == "-t" || a == "--threads") && need()) threads = std::atoi(argv[++i]);
-        else if (a == "--max-tokens" && need()) max_tokens = std::max(1, std::atoi(argv[++i]));
-        else if (a == "--no-pi0") pi0 = false;
+        else if ((a == "-t" || a == "--threads") && need()) {
+            const char *s = argv[++i];
+            char *ep = nullptr;
+            long v = std::strtol(s, &ep, 10);
+            if (!*s || ep == s || *ep != '\0' || v < 1 || v > 256) {
+                std::fprintf(stderr, "[ERROR] Invalid --threads (expected 1..256)\n");
+                return 1;
+            }
+            threads = int(v);
+        } else if (a == "--max-tokens" && need()) {
+            const char *s = argv[++i];
+            char *ep = nullptr;
+            long v = std::strtol(s, &ep, 10);
+            if (!*s || ep == s || *ep != '\0' || v < 1 || v > 448) {
+                std::fprintf(stderr, "[ERROR] Invalid --max-tokens (expected 1..448)\n");
+                return 1;
+            }
+            max_tokens = int(v);
+        } else if (a == "--no-pi0") pi0 = false;
         else if (a == "--experimental-silence-split") exp_split = true;
+        else if (a == "--out" && need()) out_path = argv[++i];
+        else if (a == "--srt" && need()) srt_path = argv[++i];
+        else if (a == "--json" && need()) json_path = argv[++i];
         else {
             std::fprintf(stderr, "[ERROR] Unknown or incomplete option: %s\n", a.c_str());
             print_usage(argv[0]);
@@ -343,6 +385,11 @@ int main(int argc, char **argv) {
     }
     if (task != "transcribe" && task != "translate") {
         std::fprintf(stderr, "[ERROR] Invalid --task %s (expected transcribe or translate)\n", task.c_str());
+        return 1;
+    }
+    std::string norm_lang;
+    if (!cuckoo_whisper::normalize_language(lang, norm_lang)) {
+        std::fprintf(stderr, "[ERROR] Unsupported language: %s\n", lang.c_str());
         return 1;
     }
     if (threads <= 0) {
@@ -373,5 +420,18 @@ int main(int argc, char **argv) {
     }
     std::printf("[CPU-SPH %s | threads=%d | lang=%s | load=%.1fms | enc=%.1fms | dec=%.1fms | pi0=%d]\n%s\n",
                 cuckoo::simd_backend_name(), threads, res.language.c_str(), t_load, res.t_enc_ms, res.t_dec_ms, int(pi0), res.text.c_str());
+    std::string io_err;
+    if (!out_path.empty() && !write_text_file(out_path, res.text + "\n", io_err)) {
+        std::fprintf(stderr, "[ERROR] %s\n", io_err.c_str());
+        return 1;
+    }
+    if (!srt_path.empty() && !write_text_file(srt_path, cuckoo_whisper::format_srt(res.segments), io_err)) {
+        std::fprintf(stderr, "[ERROR] %s\n", io_err.c_str());
+        return 1;
+    }
+    if (!json_path.empty() && !write_text_file(json_path, cuckoo_whisper::format_result_json(res, task), io_err)) {
+        std::fprintf(stderr, "[ERROR] %s\n", io_err.c_str());
+        return 1;
+    }
     return 0;
 }

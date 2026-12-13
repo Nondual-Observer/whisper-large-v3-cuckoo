@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_ROOTS = {".git", "weights", ".venv", "venv"}
-TEXT_EXTS = {".md", ".py", ".txt", ".json", ".cff", ".hpp", ".cpp"}
+TEXT_EXTS = {".md", ".py", ".txt", ".json", ".cff", ".hpp", ".cpp", ".h", ".cuh", ".cu"}
 FORBIDDEN_ALL = [
     "\u2014",
     "/" + "Users/",
@@ -84,7 +84,10 @@ def main() -> int:
     man_p = ROOT / "verification" / "SHA256_MANIFEST.json"
     if man_p.exists():
         man = json.loads(man_p.read_text(encoding="utf-8"))
-        for rel, exp_h in sorted(man.get("files_sha256", {}).items()):
+        manifest_files = man.get("files") or man.get("files_sha256") or {}
+        if not manifest_files:
+            fails.append("verification/SHA256_MANIFEST.json has empty files map")
+        for rel, exp_h in sorted(manifest_files.items()):
             fp = ROOT / rel
             if not fp.exists():
                 fails.append(f"Missing manifest file: {rel}")
