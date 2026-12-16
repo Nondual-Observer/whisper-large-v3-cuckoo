@@ -136,7 +136,7 @@ On a single physical CPU x86 core, Cuckoo runs 2.4x faster than standard 4-bit a
 | CPU x86 · 4-bit (1 core) | 0.60 | 1.29 | 0.21x |
 | **CPU x86 · Cuckoo (SPH 4-bit, 1 core)** | **0.38** | **1.16** | **0.50x** |
 
-*Conditions: isolated process benchmarks on shared audio recordings (beam = 1); full traces and hardware measurements are archived in [`METRICS_CERTIFICATE.json`](../verification/METRICS_CERTIFICATE.json).*
+*Conditions: isolated process benchmarks on shared audio recordings (beam = 1); full traces and hardware measurements are archived in [`self_reported_metrics.json`](../verification/self_reported_metrics.json).*
 
 ---
 

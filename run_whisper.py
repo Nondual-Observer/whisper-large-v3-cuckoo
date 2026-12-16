@@ -21,6 +21,7 @@ import importlib.util
 import json
 import os
 import platform
+import shutil
 import struct
 import subprocess
 import sys
@@ -113,17 +114,40 @@ def _find_cuda_lib() -> Path | None:
     return None
 
 
+def _has_nvidia_gpu() -> bool:
+    if shutil.which("nvidia-smi") is None:
+        return False
+    try:
+        return subprocess.run(
+            ["nvidia-smi", "-L"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        ).returncode == 0
+    except Exception:
+        return False
+
+
 def detect_best_backend() -> str:
     if sys.platform == "darwin" and platform.machine() == "arm64":
         if importlib.util.find_spec("mlx") is not None:
             return "mlx"
-    if _find_cuda_bin() is not None or _find_cuda_lib() is not None:
+    has_gpu = _has_nvidia_gpu()
+    if has_gpu and (_find_cuda_bin() is not None or _find_cuda_lib() is not None):
         return "cuda"
-    if importlib.util.find_spec("torch") is not None:
+    if has_gpu and importlib.util.find_spec("torch") is not None:
         return "cuda"
-    if (ROOT / "build" / "cuckoo_whisper").exists():
-        return "cpu"
-    return "cuda"
+    for cpu_cand in (
+        ROOT / "build" / "cuckoo_whisper",
+        ROOT / "build" / "Release" / "cuckoo_whisper.exe",
+        ROOT / "build" / "cuckoo_whisper.exe",
+    ):
+        if cpu_cand.exists():
+            return "cpu"
+    if importlib.util.find_spec("mlx") is not None:
+        return "mlx"
+    return "cuda" if has_gpu else "cpu"
 
 
 def resolve_sph_path(sph_arg: str | None) -> Path:

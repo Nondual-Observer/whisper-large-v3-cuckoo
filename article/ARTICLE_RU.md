@@ -136,7 +136,7 @@ Cuckoo объединяет веса модели, настройки норма
 | CPU x86 · 4-bit (1 ядро) | 0,60 | 1,29 | 0,21x |
 | **CPU x86 · Cuckoo (SPH 4-bit, 1 ядро)** | **0,38** | **1,16** | **0,50x** |
 
-*Условия: замеры в изолированных процессах на одних и тех же записях (beam = 1), подробно зафиксированы в [`METRICS_CERTIFICATE.json`](../verification/METRICS_CERTIFICATE.json).*
+*Условия: замеры в изолированных процессах на одних и тех же записях (beam = 1), подробно зафиксированы в [`self_reported_metrics.json`](../verification/self_reported_metrics.json).*
 
 ---
 

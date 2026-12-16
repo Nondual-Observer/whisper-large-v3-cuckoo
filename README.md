@@ -49,7 +49,7 @@ Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognitio
 | FLEURS (DE, ES, FR) | 2,446 | WER | n/a | n/a | 6.04% / 4.28% / 7.06% | n/a / n/a / **0** |
 | FLEURS (ZH, JA) | 1,595 | CER | n/a | n/a | 6.57% / 4.77% | n/a / n/a / **0** |
 
-*Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking; zero ceiling cutoffs occurred across the entire suite. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`METRICS_CERTIFICATE.json`](verification/METRICS_CERTIFICATE.json).*
+*Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking; zero ceiling cutoffs occurred across the entire suite. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`self_reported_metrics.json`](verification/self_reported_metrics.json).*
 
 ## Open ASR Leaderboard v1.18.2 (9 Public Splits, 71,274 Clips, 162.8 Hours)
 

@@ -589,7 +589,8 @@ def run_synthetic_kernel_self_test() -> dict[str, Any]:
         y_ref = mx.matmul(xr, w_deq.T)
         mx.eval(y_k, y_ref)
         diff_u4 = float(np.max(np.abs(np.array(y_k, dtype=np.float32) - np.array(y_ref, dtype=np.float32))))
-        assert diff_u4 < 1e-2, f"U4 M=1 kernel mismatch diff={diff_u4}"
+        if not (diff_u4 < 1e-2):
+            raise RuntimeError(f"U4 M=1 kernel mismatch diff={diff_u4}")
 
         i8_np = rng.randint(-127, 128, size=(R, kd), dtype=np.int8)
         wi = mx.array(i8_np)
@@ -598,7 +599,8 @@ def run_synthetic_kernel_self_test() -> dict[str, Any]:
         yi_ref = mx.matmul(xr, wi_deq.T)
         mx.eval(yi_k, yi_ref)
         diff_i8 = float(np.max(np.abs(np.array(yi_k, dtype=np.float32) - np.array(yi_ref, dtype=np.float32))))
-        assert diff_i8 < 1e-2, f"I8 M=1 kernel mismatch diff={diff_i8}"
+        if not (diff_i8 < 1e-2):
+            raise RuntimeError(f"I8 M=1 kernel mismatch diff={diff_i8}")
 
         M_t = 131
         xm = mx.array((rng.randn(M_t, kd) * 0.1).astype(np.float16))
@@ -611,7 +613,8 @@ def run_synthetic_kernel_self_test() -> dict[str, Any]:
         mx.eval(yum, yim, yum_ref, yim_ref)
         diff_u4_m = float(np.max(np.abs(np.array(yum, dtype=np.float32) - np.array(yum_ref, dtype=np.float32))))
         diff_i8_m = float(np.max(np.abs(np.array(yim, dtype=np.float32) - np.array(yim_ref, dtype=np.float32))))
-        assert diff_u4_m < 1e-2 and diff_i8_m < 1e-2, f"GEMM M>1 mismatch u4={diff_u4_m} i8={diff_i8_m}"
+        if not (diff_u4_m < 1e-2 and diff_i8_m < 1e-2):
+            raise RuntimeError(f"GEMM M>1 mismatch u4={diff_u4_m} i8={diff_i8_m}")
         out[f"k{kd}"] = {
             "u4_m1": round(diff_u4, 6),
             "i8_m1": round(diff_i8, 6),
@@ -732,7 +735,7 @@ class CuckooWhisperMLX:
                 or int(self.arch.get("n_vocab", 0)) <= 50365
                 or int(self.arch.get("n_mels", 0)) != 128
             ):
-                raise ValueError(f"Unsupported Whisper architecture metadata in {sph_p}: {self.arch}")
+                raise ValueError(f"Unsupported Whisper architecture metadata in {self.sph_path}: {self.arch}")
             for kd in (d_state, 4 * d_state):
                 self._kern_u4[kd] = mx.fast.metal_kernel(
                     name=f"sph3_whisper_u4_k{kd}",

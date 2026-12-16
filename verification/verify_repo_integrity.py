@@ -155,18 +155,18 @@ def main() -> int:
             except py_compile.PyCompileError as exc:
                 fails.append(f"Syntax error in {pyf.relative_to(ROOT)}: {exc}")
 
-    # 6. Sanity-check METRICS_CERTIFICATE.json schema & artifact checksum
-    cert_p = ROOT / "verification" / "METRICS_CERTIFICATE.json"
+    # 6. Sanity-check self_reported_metrics.json schema & artifact checksum
+    cert_p = ROOT / "verification" / "self_reported_metrics.json"
     if not cert_p.exists():
-        fails.append("Missing verification/METRICS_CERTIFICATE.json")
+        fails.append("Missing verification/self_reported_metrics.json")
     else:
         cert = json.loads(cert_p.read_text(encoding="utf-8"))
         art = cert.get("artifact", {})
         if art.get("exact_bytes") != 967932186 or len(str(art.get("sha256", ""))) != 64:
-            fails.append("Invalid artifact passport in METRICS_CERTIFICATE.json")
+            fails.append("Invalid artifact passport in self_reported_metrics.json")
         for req_key in ("standard_asr_suite_en_ru", "fleurs_5lang_125", "longform_21m_6ch", "nvidia_tesla_t4_cuda_5arm_verified", "x86_64_cpu_3way_epyc_1core"):
             if req_key not in cert:
-                fails.append(f"Missing required benchmark section {req_key!r} in METRICS_CERTIFICATE.json")
+                fails.append(f"Missing required benchmark section {req_key!r} in self_reported_metrics.json")
 
     if fails:
         for f in fails:
@@ -175,7 +175,7 @@ def main() -> int:
     print(
         f"[PASS] Verified {checked_sums} SHA-256 checksums, {text_checked} text/code files "
         f"({md_checked} markdown docs, 0 broken links, 0 dashes, 0 leaks, 0 junk), "
-        f"{len(py_files)} Python scripts (0 __pycache__), LICENSE patent lock, and METRICS_CERTIFICATE.json!"
+        f"{len(py_files)} Python scripts (0 __pycache__), LICENSE patent lock, and self_reported_metrics.json!"
     )
     return 0
 

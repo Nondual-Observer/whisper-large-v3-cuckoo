@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -211,9 +213,10 @@ public:
             if (p_ == exp_start) return false;
         }
         std::string tmp(start, static_cast<size_t>(p_ - start));
-        char *endptr = nullptr;
-        double val = std::strtod(tmp.c_str(), &endptr);
-        if (endptr != tmp.c_str() + tmp.size() || !std::isfinite(val)) return false;
+        std::istringstream iss(tmp);
+        iss.imbue(std::locale::classic());
+        double val = 0.0;
+        if (!(iss >> val) || !iss.eof() || !std::isfinite(val)) return false;
         v.type = JVal::J_NUM;
         v.num = val;
         return true;

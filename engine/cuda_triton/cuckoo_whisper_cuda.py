@@ -644,7 +644,8 @@ def run_synthetic_kernel_self_test(device: str | None = None) -> dict[str, Any]:
 
         du = float((yu.float() - yu_ref.float()).abs().max().item())
         di = float((yi.float() - yi_ref.float()).abs().max().item())
-        assert du < 1e-2 and di < 1e-2, f"Parity mismatch k={kd} R={R} M={M}: du={du}, di={di}"
+        if not (du < 1e-2 and di < 1e-2):
+            raise RuntimeError(f"Parity mismatch k={kd} R={R} M={M}: du={du}, di={di}")
         out[f"k{kd}_r{R}_m{M}"] = {"u4_diff": round(du, 6), "i8_diff": round(di, 6)}
 
     # 2. Fused Triton LN+FWHT64, GELU+FWHT64, Embed+Pos, Self-Attn+FWHT64, Cross-Attn Flash-Decoding+FWHT64
@@ -660,14 +661,16 @@ def run_synthetic_kernel_self_test(device: str | None = None) -> dict[str, Any]:
         y_ref = torch.matmul(F.layer_norm(x_ref.float(), (1280,), w_ln, b_ln, 1e-5).to(dt).reshape(-1, 64), h64_rot).reshape(37, 1280)
         d_ln = float((y_tri.float() - y_ref.float()).abs().max().item())
         d_res = float((x_tri.float() - x_ref.float()).abs().max().item())
-        assert d_ln < 1e-2 and d_res < 1e-2, f"Fused LN+FWHT64 mismatch: d_ln={d_ln}, d_res={d_res}"
+        if not (d_ln < 1e-2 and d_res < 1e-2):
+            raise RuntimeError(f"Fused LN+FWHT64 mismatch: d_ln={d_ln}, d_res={d_res}")
 
         xg = torch.from_numpy((rng.randn(1, 5120) * 0.5).astype(np.float32)).to(device=dev, dtype=dt)
         yg_tri = torch.empty_like(xg)
         _fused_gelu_fwht64_kernel[(5,)](xg, yg_tri, 80, APPLY_GELU=1, BLOCK_G=16, num_warps=4)
         yg_ref = torch.matmul(F.gelu(xg).reshape(-1, 64), h64_rot).reshape(1, 5120)
         d_gelu = float((yg_tri.float() - yg_ref.float()).abs().max().item())
-        assert d_gelu < 1e-2, f"Fused GELU+FWHT64 mismatch: {d_gelu}"
+        if not (d_gelu < 1e-2):
+            raise RuntimeError(f"Fused GELU+FWHT64 mismatch: {d_gelu}")
 
         u4_e = torch.from_numpy(rng.randint(0, 256, size=(64, 640), dtype=np.uint8)).to(dev)
         sc_e = torch.from_numpy((np.abs(rng.randn(64, 20)) * 0.08 + 0.01).astype(np.float16)).to(device=dev, dtype=dt)
@@ -679,7 +682,8 @@ def run_synthetic_kernel_self_test(device: str | None = None) -> dict[str, Any]:
         pairs_e = lut256[u4_e[17].to(torch.int32)].reshape(20, 32, 2).permute(0, 2, 1).reshape(20, 64)
         emb_ref = torch.matmul((pairs_e * sc_e[17].unsqueeze(-1)).reshape(20, 64), h64_unrot).reshape(1280) + pos_e[9]
         d_emb = float((emb_tri.float() - emb_ref.float()).abs().max().item())
-        assert d_emb < 1e-2, f"Fused Embed+Pos mismatch: {d_emb}"
+        if not (d_emb < 1e-2):
+            raise RuntimeError(f"Fused Embed+Pos mismatch: {d_emb}")
 
         scale = 64.0 ** -0.5
         qkv_s = torch.from_numpy((rng.randn(3840) * 0.3).astype(np.float32)).to(device=dev, dtype=dt)
@@ -698,7 +702,8 @@ def run_synthetic_kernel_self_test(device: str | None = None) -> dict[str, Any]:
         sa_tri = torch.empty((1280,), dtype=dt, device=dev)
         _fused_m1_self_attn_fwht_kernel[(20,)](qkv_s, kc_s, vc_s, pos_sa, sa_tri, scale, D_MODEL=1280, N_CTX=448, BLOCK_N=32, num_warps=2)
         d_sa = float((sa_tri.float() - sa_ref.float()).abs().max().item())
-        assert d_sa < 1e-2, f"Fused Self-Attn+FWHT64 mismatch: {d_sa}"
+        if not (d_sa < 1e-2):
+            raise RuntimeError(f"Fused Self-Attn+FWHT64 mismatch: {d_sa}")
 
         # Cross-attention Flash-Decoding with Pi_0 multiplicity bias + -inf padding
         q_c = torch.from_numpy((rng.randn(1280) * 0.3).astype(np.float32)).to(device=dev, dtype=dt)
@@ -718,7 +723,8 @@ def run_synthetic_kernel_self_test(device: str | None = None) -> dict[str, Any]:
         _m1_cross_attn_split_kernel[(20, CROSS_N_SPLITS)](q_c, kc_c, vc_c, cb_c.view(-1), po, pm, pl, scale, CAP=512, N_SPLITS=CROSS_N_SPLITS, BLOCK_N=64, num_warps=2)
         _m1_cross_attn_reduce_fwht_kernel[(20,)](po, pm, pl, ca_tri, N_SPLITS=CROSS_N_SPLITS, num_warps=2)
         d_ca = float((ca_tri.float() - ca_ref.float()).abs().max().item())
-        assert d_ca < 1e-2, f"Flash-Decoding Cross-Attn+FWHT64 mismatch: {d_ca}"
+        if not (d_ca < 1e-2):
+            raise RuntimeError(f"Flash-Decoding Cross-Attn+FWHT64 mismatch: {d_ca}")
 
         out["fused"] = {
             "ln_fwht": round(d_ln, 6),
