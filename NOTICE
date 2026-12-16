@@ -1,0 +1,14 @@
+NOTICE
+======
+
+This repository contains software and/or derivative artifacts (Whisper-Large-v3 Cuckoo engines & .sph weights) intended for use with or
+derived from `openai/whisper-large-v3` (Copyright OpenAI), originally distributed under the Apache License, Version 2.0
+(https://huggingface.co/openai/whisper-large-v3).
+
+- Verbatim upstream Apache License, Version 2.0 text: `THIRD_PARTY_LICENSES/APACHE-2.0-UPSTREAM.txt`.
+- Unmodified upstream components remain subject to their original Apache License, Version 2.0;
+  nothing in `LICENSE` revokes or limits the Apache-2.0 grants applicable to the unmodified upstream Work.
+- Licensor's original code, modifications, custom `.sph` container format, compression methods,
+  inference engines, and the derivative work as a whole are governed by the Cuckoo Non-Commercial
+  Research License v1.0 (`LICENSE`).
+  No patent license under Licensor's patents or patent applications is granted for commercial use.

@@ -40,10 +40,14 @@ or otherwise, any license or right under any patent of Licensor for any Commerci
 Model weights in `whisper_large_v3_cuckoo.sph` are derived from the base model
 `openai/whisper-large-v3` (Copyright OpenAI), originally distributed under the Apache License,
 Version 2.0 (https://huggingface.co/openai/whisper-large-v3), alongside MIT-licensed Whisper
-filterbank and BPE assets (`mel_filters`, `multilingual.tiktoken`). Pursuant to Section 4 of
-the Apache License, Version 2.0, Licensor's modifications, custom container format, inference
-engines, and derivative compressed weights as a whole are licensed solely under the terms of
-this Cuckoo Non-Commercial Research License v1.0, and NOT under the Apache License, Version 2.0.
+filterbank and BPE assets (`mel_filters`, `multilingual.tiktoken`). A verbatim copy of the Apache License, Version 2.0 is provided in
+`THIRD_PARTY_LICENSES/APACHE-2.0-UPSTREAM.txt` (see also `NOTICE`). Nothing in this License
+revokes or limits the Apache License, Version 2.0 grants applicable to the unmodified upstream
+Work. Pursuant to Section 4 of the Apache License, Version 2.0, Licensor's modifications,
+custom container format, spherical quantization method, inference engines, and the resulting
+derivative work as a whole are subject to the additional terms of this Cuckoo Non-Commercial
+Research License v1.0; no patent license under Licensor's patents or patent applications is
+granted for commercial use.
 
 6. Disclaimer of Warranty and Limitation of Liability
 THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING

@@ -5,7 +5,7 @@
 **Document:** Main Whisper-Large-v3 Cuckoo release article (compression design, full 22,052-clip ASR benchmarks, memory and speed across GPU and CPU)  
 **Format Specification:** [SPH_V30_WHISPER_SPEC.md](../docs/SPH_V30_WHISPER_SPEC.md) · **Русская версия:** [ARTICLE_RU.md](ARTICLE_RU.md)  
 **Repositories & DOI:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) · [Zenodo DOI: 10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
-**Theoretical Foundation (DOT):** *Distinction Observable Theory* ([Part I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
+**Theoretical Foundation (DOT):** *Distinction Observable Theory* ([Part I: 2612.00140v1](https://hexagonmath.org/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643))  
 **Patent Applications (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007.
 
 ---
@@ -171,5 +171,5 @@ This release carries four explicit limitations:
 3. Conneau, A. et al. (2022). *FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech*. IEEE SLT 2022. [arXiv:2205.12446](https://arxiv.org/abs/2205.12446).
 4. Srivastav, V. et al. (2025). *Open ASR Leaderboard: Towards Reproducible and Transparent Multilingual and Long-Form Speech Recognition Evaluation*. [arXiv:2510.06961](https://arxiv.org/abs/2510.06961).
 5. Gandhi, S. et al. (2023). *Distil-Whisper: Robust Knowledge Distillation via Large-Scale Pseudo Labelling* (Meanwhile Long-Form). [arXiv:2311.00430](https://arxiv.org/abs/2311.00430).
-6. Zhuk, I. M. (2026). *Distinction Observable Theory (DOT), Volumes I and II*. [Hexagon Part I: 2612.00140v1](https://hexagonmath.org/abs/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/abs/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643).
+6. Zhuk, I. M. (2026). *Distinction Observable Theory (DOT), Volumes I and II*. [Hexagon Part I: 2612.00140v1](https://hexagonmath.org/2612.00140v1) · [Part II: 2612.00141v1](https://hexagonmath.org/2612.00141v1) · [DOI: 10.5281/zenodo.23481643](https://doi.org/10.5281/zenodo.23481643).
 7. Zhuk, I. M. (2026). *Cuckoo v1: 4-Bit Spherical Build of Qwen3.5-9B*. Zenodo. [DOI: 10.5281/zenodo.24706353](https://doi.org/10.5281/zenodo.24706353).
