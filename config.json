@@ -1,0 +1,29 @@
+{
+  "model_type": "whisper",
+  "architectures": [
+    "WhisperForConditionalGeneration"
+  ],
+  "base_model": "openai/whisper-large-v3",
+  "library_name": "cuckoo-sph",
+  "format": "cuckoo-sph",
+  "container_magic": "SPH3V30",
+  "format_version": 3,
+  "sph_file": "whisper_large_v3_cuckoo.sph",
+  "sph_size_bytes": 967932186,
+  "sph_sha256": "458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca",
+  "quantization": "fwht64_s63_lut16_u4_g64_mixed_i8_g64",
+  "d_model": 1280,
+  "encoder_layers": 32,
+  "encoder_attention_heads": 20,
+  "encoder_ffn_dim": 5120,
+  "decoder_layers": 32,
+  "decoder_attention_heads": 20,
+  "decoder_ffn_dim": 5120,
+  "num_mel_bins": 128,
+  "max_source_positions": 1500,
+  "max_target_positions": 448,
+  "vocab_size": 51866,
+  "sample_rate_hz": 16000,
+  "license": "Cuckoo Non-Commercial Research License v1.0",
+  "patent_notice": "No patent license is granted for commercial use."
+}

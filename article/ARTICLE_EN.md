@@ -43,7 +43,7 @@ Cuckoo bundles model weights, normalization statistics, mel filterbanks, and the
 
 1. **Row Orthogonal Alignment and Protection of 12 Sensitive Blocks.** Before quantization, weight matrix rows pass through a fast Walsh-Hadamard transform (FWHT-64) so rare large weights do not skew the entire row scale. Around 83% of linear layers use 4-bit spherical codes, while 12 critical blocks (8 encoder and 4 decoder blocks), selected without touching evaluation datasets, remain in 8-bit precision.
 2. **Direct Multiply Without 16-Bit Unpacking.** Engines on Metal, CUDA, and C++17 multiply packed 4-bit tables directly in place with zero 16-bit weight expansion. The CPU x86 executable requires no Python runtime and scales threads with `-t`.
-3. **Skipping Trailing Silence Padding on Short Clips.** Whisper's encoder expects 30-second windows, yet on short utterances Cuckoo skips empty trailing silence frames after speech ends (automatically disabled on full windows or overridden via `--no-pi0`).
+3. **Skipping Trailing Silence Padding on Short Clips.** Whisper's encoder expects 30-second windows, yet on short utterances Cuckoo skips empty trailing silence frames after speech ends (automatically disabled on full windows or overridden via an optional full-window CLI switch).
 4. **Sequential 30-Second Timestamp Seek Loop.** Recordings over 30 seconds advance by the last decoded timestamp with temperature fallback on repetition or low confidence instead of hard 30-second slicing. Residual tails under 0.2 s at clip end are skipped so the step difference between 0.02 s timestamps and 0.01 s mel frames never triggers phantom empty-window hallucinations.
 
 Full binary layout rules are documented in the [container specification](../docs/SPH_V30_WHISPER_SPEC.md).
@@ -68,7 +68,7 @@ On noisy and accented LibriSpeech test-other recordings, row alignment and 8-bit
 
 *Fig. 3. Complete LibriSpeech test-other split (2,939 utterances): Cuckoo cuts insertion errors IER by more than half and beats both baselines on Apple M1 Max.*
 
-On Earnings-22 financial conference calls, heavy corporate jargon, speaker overlap, and telephony distortion push quantized builds into repetition loops. Here Cuckoo improves over both 16-bit and 4-bit at 11.04% WER vs. 11.68% and 12.06%, lowers insertions to 2.40%, and suffers only one loop compared to four in 16-bit and seven in 4-bit.
+On Earnings-22 financial conference calls, heavy corporate jargon, speaker overlap, and telephony distortion push quantized builds into repetition loops. Here Cuckoo improves over both 16-bit and 4-bit at 11.0% WER vs. 11.7% and 12.1%, lowers insertions to 2.4%, and suffers only one loop compared to four in 16-bit and seven in 4-bit.
 
 ![Earnings-22: Corporate Calls (EN)](../cards/card_whisper_cuckoo_05c_earnings22_en.png)
 
@@ -76,18 +76,18 @@ On Earnings-22 financial conference calls, heavy corporate jargon, speaker overl
 
 Remaining open datasets (clean LibriSpeech test-clean paired with 4-bit, European Parliament speech VoxPopuli, spontaneous meeting recordings AMI-Cleaned, and all five full FLEURS [Conneau et al., 2022] test splits with automatic language detection) are summarized below.
 
-| Full Dataset (Cuckoo) | Samples | Metric | Cuckoo Error ↓ | Reference (4-bit / 16-bit) | Insertions IER ↓ | Loops | Speed (MLX), x RT ↑ |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| LibriSpeech test-clean | 2,620 | WER | **1.75%** | 2.05% (4-bit) | **0.17%** | 0 | 12.2x |
-| VoxPopuli (EN) | 1,842 | WER | **7.51%** | 8.61% (16-bit, HF) | 2.11% | 0 | 13.8x |
-| AMI-Cleaned (EN) | 7,805 | WER | 15.12% | **13.63%** (16-bit, HF) | 2.58% | 1 | 9.2x |
-| FLEURS German (DE) | 862 | WER | 6.04% | n/a | 2.61% | 0 | 16.2x |
-| FLEURS Spanish (ES) | 908 | WER | 4.28% | n/a | 1.94% | 0 | 15.3x |
-| FLEURS French (FR) | 676 | WER | 7.06% | n/a | 2.28% | 0 | 13.0x |
-| FLEURS Chinese (ZH) | 945 | CER | 6.57% | n/a | 0.73% | 0 | 13.8x |
-| FLEURS Japanese (JA) | 650 | CER | 4.77% | n/a | 0.62% | 0 | 14.4x |
+| Full Dataset (100% Split) | Cuckoo Error ↓ | Reference (4-bit / 16-bit) | Insertions IER ↓ | Speed (MLX, x RT) ↑ |
+| :--- | :---: | :---: | :---: | :---: |
+| LibriSpeech test-clean | **1.75%** | 2.05% (4-bit) | **0.17%** | 12.2x |
+| VoxPopuli (EN) | **7.51%** | 8.61% (16-bit, HF) | 2.11% | 13.8x |
+| AMI-Cleaned (EN) | 15.12% | **13.63%** (16-bit, HF) | 2.58% | 9.2x |
+| FLEURS German (DE) | 6.04% | n/a | 2.61% | 16.2x |
+| FLEURS Spanish (ES) | 4.28% | n/a | 1.94% | 15.3x |
+| FLEURS French (FR) | 7.06% | n/a | 2.28% | 13.0x |
+| FLEURS Chinese (ZH, CER) | 6.57% | n/a | 0.73% | 13.8x |
+| FLEURS Japanese (JA, CER) | 4.77% | n/a | 0.62% | 14.4x |
 
-*Notes: LibriSpeech test-clean was paired directly against 4-bit on M1 Max, where Cuckoo cut insertions threefold (0.17% vs. 0.51%). Official 16-bit references for VoxPopuli and AMI-Cleaned come from the Hugging Face Open ASR Leaderboard [Srivastav et al., 2025]. On Tesla T4, shared parity subsets of test-clean and test-other matched Metal within 0.04 pp. Zero ceiling cutoffs occurred across all 22,052 clips; on 50 synthetic silence/noise stress clips without speech, Whisper without external voice activity detection emits short isolated words (detailed in Section 5).*
+*Notes: WER is reported for all alphabetic splits and CER for Chinese and Japanese across 100% splits (LibriSpeech test-clean 2,620, VoxPopuli 1,842, AMI-Cleaned 7,805, FLEURS DE 862, ES 908, FR 676, ZH 945, JA 650; 0 repetition loops on 7 splits and 1 loop on AMI-Cleaned). LibriSpeech test-clean was paired directly against 4-bit on M1 Max, where Cuckoo cut insertions threefold (0.17% vs. 0.51%). Official 16-bit references for VoxPopuli and AMI-Cleaned come from the Hugging Face Open ASR Leaderboard [Srivastav et al., 2025]. On Tesla T4, shared parity subsets of test-clean and test-other matched Metal within 0.04 pp. Zero ceiling cutoffs occurred across all 22,052 clips; on 50 synthetic silence/noise stress clips without speech, Whisper without external voice activity detection emits short isolated words (detailed in Section 5).*
 
 ---
 

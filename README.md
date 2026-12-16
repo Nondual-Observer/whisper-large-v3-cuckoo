@@ -22,58 +22,65 @@ Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognitio
 
 ![VRAM Usage in CUDA: Python and C++ (EN)](cards/card_whisper_cuckoo_02b_memory_cuda_en.png)
 
-- **Relative Speedup (GPU & CPU):** on CUDA short clips, native C++17 runs 3.8x faster than 16-bit and 2.8x faster than 4-bit, while Python Triton beats both Python baselines by 7x with over 100x faster cold load (0.86 s vs. 92.4 s). On Apple M1 Max, Cuckoo runs 23% faster than 16-bit and 19% faster than 4-bit on short clips (and 9 – 23% faster across full English splits), while one CPU x86 core runs 4.3x faster than 16-bit and 2.4x faster than 4-bit.
+- **Relative Speedup (GPU & CPU):** on CUDA short clips, native C++17 runs 3.8x faster than 16-bit and 2.8x faster than 4-bit, while Python Triton beats both Python baselines by 7x with over 100x faster cold load (0.86 s vs. 92.4 s). On Apple M1 Max, Cuckoo runs 23% faster than 16-bit and 19% faster than 4-bit on short clips and 9 – 23% faster across full English splits.
 
 ![GPU Speed (EN)](cards/card_whisper_cuckoo_03_speed_gpu_en.png)
 
+On a single physical CPU x86 core without GPU or Python, Cuckoo runs 4.3x faster than 16-bit and 2.4x faster than 4-bit, reaching real-time transcription on two cores.
+
 ![Pure CPU Speed (EN)](cards/card_whisper_cuckoo_04_speed_cpu_en.png)
 
-- **Full 22,052-Clip Benchmarks (100% splits, 0% cutoffs):** all three assemblies were evaluated head-to-head on identical Apple Silicon hardware under greedy decoding (beam = 1). On long-form Meanwhile (>30s), Cuckoo holds parity with 16-bit at zero loops while making 21% fewer errors than 4-bit; on noisy LibriSpeech test-other it cuts WER by 11 – 12% vs. both baselines with half the insertions, and on Earnings-22 calls it reduces loops 4 – 7x at lower overall WER.
+- **Full 22,052-Clip Benchmarks (100% splits, 0% cutoffs):** all three assemblies were evaluated head-to-head on identical Apple Silicon hardware under greedy decoding (beam = 1). On long-form Meanwhile (>30s), Cuckoo holds parity with 16-bit at zero loops while making 21% fewer errors than 4-bit.
 
 ![Meanwhile: Long-Form Audio >30s (EN)](cards/card_whisper_cuckoo_05a_meanwhile_en.png)
 
+On noisy and accented LibriSpeech test-other, Cuckoo cuts WER by 11 – 12% vs. both baselines with less than half the spurious word insertions.
+
 ![LibriSpeech test-other: Noise & Accents (EN)](cards/card_whisper_cuckoo_05b_ls_other_en.png)
+
+On corporate conference calls in Earnings-22, Cuckoo reduces repetition loops 4 – 7x at lower overall WER.
 
 ![Earnings-22: Corporate Calls (EN)](cards/card_whisper_cuckoo_05c_earnings22_en.png)
 
 ## Benchmark Summary (22,052 Clips, 43.8 Hours, beam = 1)
 
-| Dataset (100% split) | Samples | Metric | 16-bit ↓ | 4-bit ↓ | **Cuckoo ↓** | Loops (16 / 4 / Ck) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Meanwhile (>30s long-form) | 64 | WER | 5.20% | 6.52% | **5.17%** | 0 / 1 / **0** |
-| LibriSpeech test-other | 2,939 | WER | 4.03% | 4.00% | **3.56%** | 0 / 0 / **0** |
-| Earnings-22 (calls) | 2,741 | WER | 11.68% | 12.06% | **11.04%** | 4 / 7 / **1** |
-| LibriSpeech test-clean | 2,620 | WER | n/a | 2.05% | **1.75%** | n/a / 0 / **0** |
-| VoxPopuli (EN) | 1,842 | WER | 8.61% (HF) | n/a | **7.51%** | n/a / n/a / **0** |
-| AMI-Cleaned (EN) | 7,805 | WER | **13.63%** (HF) | n/a | 15.12% | n/a / n/a / 1 |
-| FLEURS (DE, ES, FR) | 2,446 | WER | n/a | n/a | 6.04% / 4.28% / 7.06% | n/a / n/a / **0** |
-| FLEURS (ZH, JA) | 1,595 | CER | n/a | n/a | 6.57% / 4.77% | n/a / n/a / **0** |
+| Dataset (100% split) | 16-bit ↓ | 4-bit ↓ | **Cuckoo ↓** |
+| :--- | :---: | :---: | :---: |
+| Meanwhile (>30s long-form) | 5.20% | 6.52% | **5.17%** |
+| LibriSpeech test-other | 4.03% | 4.00% | **3.56%** |
+| Earnings-22 (calls) | 11.68% | 12.06% | **11.04%** |
+| LibriSpeech test-clean | n/a | 2.05% | **1.75%** |
+| VoxPopuli (EN) | 8.61% (HF) | n/a | **7.51%** |
+| AMI-Cleaned (EN) | **13.63%** (HF) | n/a | 15.12% |
+| FLEURS (DE / ES / FR) | n/a | n/a | 6.04% / 4.28% / 7.06% |
+| FLEURS (ZH / JA, CER) | n/a | n/a | 6.57% / 4.77% |
 
-*Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking; zero ceiling cutoffs occurred across the entire suite. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`self_reported_metrics.json`](verification/self_reported_metrics.json).*
+*Greedy decoding (beam = 1) with official Whisper text normalization and sequential 30s timestamp seeking across 100% splits (Meanwhile 64, LibriSpeech test-other 2,939, Earnings-22 2,741, test-clean 2,620, VoxPopuli 1,842, AMI-Cleaned 7,805, FLEURS DE/ES/FR 2,446 WER, FLEURS ZH/JA 1,595 CER); zero ceiling cutoffs occurred, and repetition loops across 16-bit / 4-bit / Cuckoo were 0 / 1 / 0 on Meanwhile, 4 / 7 / 1 on Earnings-22, 1 for Cuckoo on AMI-Cleaned, and 0 elsewhere. Full protocol details live in the [release article](article/ARTICLE_EN.md) and [`self_reported_metrics.json`](verification/self_reported_metrics.json).*
 
 ## Open ASR Leaderboard v1.18.2 (9 Public Splits, 71,274 Clips, 162.8 Hours)
 
-| Open ASR Split (100%) | Samples | Audio (h) | Cuckoo WER ↓ | Loops | Speed (x RT) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| AMI-Cleaned | 7,805 | 8.70 | 15.12% | 1 | 12.1x (M1 Max) |
-| GigaSpeech-Cleaned | 18,757 | 35.14 | 8.92% | 8 | 21.3x (T4) |
-| VoxPopuli-Cleaned-AA | 628 | 1.98 | 2.90% | 0 | 27.9x (T4) |
-| Earnings-22-Cleaned-AA | 341 | 1.92 | 8.90% | 0 | 27.2x (T4) |
-| SPGISpeech | 39,341 | 100.00 | 3.18% | 14 | 25.3x (T4) |
-| URGENT 2024 (noisy) | 1,000 | 1.92 | 14.27% | 0 | 23.8x (T4) |
-| URGENT 2024 Clean | 1,000 | 1.92 | 6.23% | 0 | 24.1x (T4) |
-| Monsoon (Indian EN) | 2,102 | 5.62 | 4.19% | 4 | 27.3x (T4) |
-| VoiceCodeBench (35 – 123 s) | 300 | 5.59 | 9.86% | 0 | 29.6x (T4) |
-| **8-Split Short-Form Avg** | **70,974** | **157.20** | **7.96%** | **27** | **21.3 – 27.9x (T4)** |
-| **9-Split Overall Avg** | **71,274** | **162.79** | **8.17%** | **27** | **21.3 – 29.6x (T4)** |
+| Open ASR Split (100%) | **Cuckoo WER ↓** | Speed (x RT) ↑ |
+| :--- | :---: | :---: |
+| AMI-Cleaned | 15.12% | 12.1x (M1 Max) |
+| GigaSpeech-Cleaned | 8.92% | 21.3x (T4) |
+| VoxPopuli-Cleaned-AA | 2.90% | 27.9x (T4) |
+| Earnings-22-Cleaned-AA | 8.90% | 27.2x (T4) |
+| SPGISpeech | 3.18% | 25.3x (T4) |
+| URGENT 2024 (noisy) | 14.27% | 23.8x (T4) |
+| URGENT 2024 Clean | 6.23% | 24.1x (T4) |
+| Monsoon (Indian EN) | 4.19% | 27.3x (T4) |
+| VoiceCodeBench (35 – 123 s) | 9.86% | 29.6x (T4) |
+| **8-Split Short-Form Avg** | **7.96%** | **21.3 – 27.9x (T4)** |
+| **9-Split Overall Avg** | **8.17%** | **21.3 – 29.6x (T4)** |
 
-*Native CUDA C++17 on NVIDIA Tesla T4 (1.22 – 1.29 GB VRAM; AMI-Cleaned on Apple M1 Max MLX), greedy decoding (beam = 1) with official Open ASR English normalization and zero ceiling cutoffs. Across all 19 complete unique splits in both tables, total verified coverage reaches 85,521 clips (197.9 hours) with 0% ceiling cutoffs.*
+*Native CUDA C++17 on NVIDIA Tesla T4 (1.22 – 1.29 GB VRAM; AMI-Cleaned on Apple M1 Max MLX), greedy decoding (beam = 1) with official Open ASR English normalization and zero ceiling cutoffs across 71,274 clips and 162.79 hours (AMI 7,805 / 8.70 h / 1 loop; GigaSpeech 18,757 / 35.14 h / 8 loops; VoxPopuli 628 / 1.98 h / 0 loops; Earnings-22 341 / 1.92 h / 0 loops; SPGISpeech 39,341 / 100.00 h / 14 loops; URGENT noisy 1,000 / 1.92 h / 0 loops; URGENT Clean 1,000 / 1.92 h / 0 loops; Monsoon 2,102 / 5.62 h / 4 loops; VoiceCodeBench 300 / 5.59 h / 0 loops; 27 loops total). Across all 19 complete unique splits in both tables, total verified coverage reaches 85,521 clips (197.9 hours) with 0% ceiling cutoffs.*
 
 ## Weight File
 
 | File | Role | Exact Size | SHA-256 |
 | :--- | :--- | ---: | :--- |
 | `whisper_large_v3_cuckoo.sph` | Standalone 4-bit container | 0.90 GB (967,932,186 bytes) | `458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca` |
+| `config.json` | Hugging Face metadata & architecture descriptor | 0.9 KB | see `SHA256SUMS.txt` |
 
 ## Engines and Quickstart
 
@@ -82,9 +89,9 @@ Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognitio
 - **Pure CPU (C++17, zero GPU):** no Python required, build via CMake for x86_64 (AVX2) and ARM64, thread count `-t`.
 
 ```bash
-# 1. Download the weight container from Hugging Face
+# 1. Download the weight container and config from Hugging Face
 huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
-  whisper_large_v3_cuckoo.sph --local-dir .
+  whisper_large_v3_cuckoo.sph config.json --local-dir .
 
 # 2. Offline integrity and unit test check (0 GPU)
 python3 verification/verify_repo_integrity.py
