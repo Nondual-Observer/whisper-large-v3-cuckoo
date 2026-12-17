@@ -413,6 +413,7 @@ inline std::string json_escape(const std::string &raw_in) {
 
 inline std::string format_result_json(const DecodeResult &r, const std::string &task, double peak_vram_gib = -1.0) {
     std::ostringstream oss;
+    oss.imbue(std::locale::classic());
     oss << std::fixed << std::setprecision(4);
     oss << "{\n"
         << "  \"text\": \"" << json_escape(r.text) << "\",\n"
@@ -914,7 +915,10 @@ inline bool compute_pi0_schedule(
     std::vector<std::pair<float, int>> sc_idx;
     sc_idx.reserve(size_t(n_audio_ctx - n_win_out));
     for (int p = n_win_out; p < n_audio_ctx; ++p) sc_idx.push_back({pi0_tail_imp[p], p});
-    std::sort(sc_idx.begin(), sc_idx.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    std::sort(sc_idx.begin(), sc_idx.end(), [](const auto &a, const auto &b) {
+        if (a.first != b.first) return a.first > b.first;
+        return a.second < b.second;
+    });
 
     std::vector<int> anchors;
     anchors.reserve(size_t(ka));
@@ -1102,7 +1106,8 @@ public:
                 int64_t lw64 = e.at("len_w").as_i64(-1);
                 int64_t os64 = e.at("off_sc").as_i64(-1);
                 int64_t ls64 = e.at("len_sc").as_i64(-1);
-                if (r64 <= 0 || c64 <= 0 || (c64 % 64) != 0 || ow64 < 0 || lw64 < 0 || os64 < 0 || ls64 < 0) {
+                if (r64 <= 0 || c64 <= 0 || r64 > INT32_MAX || c64 > INT32_MAX ||
+                    (c64 % 64) != 0 || ow64 < 0 || lw64 < 0 || os64 < 0 || ls64 < 0) {
                     close();
                     err = "Invalid quantized tensor metadata: " + nm;
                     return false;

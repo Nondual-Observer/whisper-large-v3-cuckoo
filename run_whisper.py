@@ -258,6 +258,20 @@ class CuckooWhisperCPU:
                 raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"cuckoo_whisper failed (rc={proc.returncode})")
             return json.loads(json_p.read_text(encoding="utf-8"))
 
+    def transcribe_batch(
+        self,
+        audios: list[str | Path | np.ndarray],
+        language: str | None = "auto",
+        task: str = "transcribe",
+        pi0: bool = True,
+        max_tok: int = 224,
+        **_kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        return [
+            self.transcribe(a, language=language, task=task, pi0=pi0, max_tok=max_tok)
+            for a in audios
+        ]
+
 
 def load_whisper(
     sph_path: str | Path | None = None,
