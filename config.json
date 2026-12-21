@@ -10,7 +10,7 @@
   "format_version": 3,
   "sph_file": "whisper_large_v3_cuckoo.sph",
   "sph_size_bytes": 967932186,
-  "sph_sha256": "458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca",
+  "sph_sha256": "36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84",
   "quantization": "fwht64_s63_lut16_u4_g64_mixed_i8_g64",
   "d_model": 1280,
   "encoder_layers": 32,

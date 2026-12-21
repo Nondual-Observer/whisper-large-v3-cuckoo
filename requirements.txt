@@ -1,0 +1,7 @@
+# Minimal runtime dependencies for Whisper-Large-v3 Cuckoo Python runner & VAD
+# Note: python/cuckoo_engine.py itself is zero-dependency (Python 3 stdlib only).
+numpy>=1.26.0
+# Optional audio decoding & resampling helpers (WAV 8/16/24/32-bit PCM & IEEE float work out of the box):
+# soundfile>=0.12.1
+# scipy>=1.11.0
+# silero-vad>=5.1.0

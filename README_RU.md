@@ -10,7 +10,7 @@
 > **Лицензия:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
 > **Патентные заявки РФ (ФИПС):** № 2026137954, № 2026137952, № 2026138012, № 2026138010, № 2026138007.
 
-Whisper-Large-v3 Cuckoo переводит полную модель распознавания речи openai/whisper-large-v3 (1,54 млрд параметров, 100 языков) в один автономный 4-битный файл без дообучения. Внутри контейнера `whisper_large_v3_cuckoo.sph` упакованы веса, нормы, мел-фильтры и словарь токенов, а расчёты без 16-битной распаковки идут на Apple Silicon (MLX Metal), NVIDIA GPU (CUDA C++17 и Python Triton) и чистом CPU (C++17). Подробный разбор и полные протоколы приведены в [основной статье релиза](article/ARTICLE_RU.md).
+Whisper-Large-v3 Cuckoo переводит полную модель распознавания речи openai/whisper-large-v3 (1,54 млрд параметров, 100 языков) в один автономный 4-битный файл без дообучения. Внутри контейнера `whisper_large_v3_cuckoo.sph` упакованы веса, нормы, мел-фильтры и словарь токенов, а исполнение идёт через готовый бинарный SDK Cuckoo (Apple Metal, NVIDIA CUDA и чистый CPU AVX2 / NEON) поверх замороженного C11 ABI (`include/sph/*.h`), консольного бинарника `cuckoo_asr` и Python ctypes-обёртки без внешних зависимостей (`python/cuckoo_engine.py`). Подробный разбор и полные протоколы приведены в [основной статье релиза](article/ARTICLE_RU.md).
 
 ![Спецификации моделей: 16-bit, 4-bit и Cuckoo](cards/card_whisper_cuckoo_01_specs_ru.png)
 
@@ -75,43 +75,59 @@ Whisper-Large-v3 Cuckoo переводит полную модель распо�
 
 *Нативный CUDA C++17 на NVIDIA Tesla T4 (1,22 – 1,29 ГБ видеопамяти; AMI-Cleaned на Apple M1 Max MLX), жадное декодирование (beam = 1) с официальной английской нормализацией Open ASR и 0% обрывов на 71 274 записях и 162,79 ч аудио (AMI 7 805 / 8,70 ч / 1 петля; GigaSpeech 18 757 / 35,14 ч / 8 петель; VoxPopuli 628 / 1,98 ч / 0 петель; Earnings-22 341 / 1,92 ч / 0 петель; SPGISpeech 39 341 / 100,00 ч / 14 петель; URGENT шум 1 000 / 1,92 ч / 0 петель; URGENT Clean 1 000 / 1,92 ч / 0 петель; Monsoon 2 102 / 5,62 ч / 4 петли; VoiceCodeBench 300 / 5,59 ч / 0 петель; всего 27 петель). Суммарный охват по всем 19 уникальным полным сплитам обеих таблиц составляет 85 521 запись (197,9 часа аудио) без единого обрыва.*
 
-## Файл весов
+## Контейнер весов и готовый бинарный SDK
 
 | Файл | Назначение | Точный размер | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `whisper_large_v3_cuckoo.sph` | Автономный 4-битный контейнер | 0,90 ГБ (967 932 186 байт) | `458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca` |
+| `whisper_large_v3_cuckoo.sph` | Автономный 4-битный контейнер (мел-фильтры + словарь внутри) | 0,90 ГБ (967 932 186 байт) | `36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84` |
 | `config.json` | Метаданные Hugging Face и паспорт архитектуры | 0,9 КБ | см. `SHA256SUMS.txt` |
+| cuckoo-engine-bin-macos-arm64-metal.tar.gz | Готовый бинарный SDK для macOS Apple Silicon (Metal + NEON) | 1,22 МБ (1 218 144 байт) | `176a3002e3e075f685266c7f9b559d5900d337b3df22b239378ef6cb25021fcb` |
+| cuckoo-engine-bin-linux-x86_64-cuda.tar.gz | Готовый бинарный SDK для Linux x86_64 (NVIDIA CUDA + AVX2) | 8,35 МБ (8 352 848 байт) | `b34fdcbc53b25b6acc68acb7db515315c5f1f805ca9a46f73bb2d6982b62d486` |
+| cuckoo-engine-bin-linux-x86_64-cpu.tar.gz | Готовый бинарный SDK для Linux x86_64 (Чистый CPU AVX2) | 1,17 МБ (1 171 423 байт) | `aee308041b9266fab2791509e2771a25002aa7713bdfe4b12f62111c831c6127` |
 
-## Движки и быстрый старт
+## Готовый бинарный SDK и быстрый старт
 
-- **Apple Silicon (MLX Metal):** macOS с 8 – 16 ГБ ОЗУ, `pip install -r requirements-mlx.txt`, прямые Metal-ядра.
-- **NVIDIA GPU (CUDA C++17 или PyTorch Triton):** Linux или Windows от 4 ГБ VRAM, сборка `CMakeLists.txt` с CUDA Toolkit либо `pip install -r requirements-cuda.txt`.
-- **Чистый CPU (C++17, без GPU):** без Python, сборка через CMake для x86_64 (AVX2) и ARM64, выбор потоков `-t`.
+- **Apple Silicon (Metal + NEON):** macOS с 8 – 16 ГБ ОЗУ, распакуйте архив cuckoo-engine-bin-macos-arm64-metal.tar.gz в папку репозитория либо укажите путь в переменной `CUCKOO_ENGINE_DIR`.
+- **NVIDIA GPU (CUDA + AVX2):** Linux x86_64 от 4 ГБ VRAM, распакуйте архив cuckoo-engine-bin-linux-x86_64-cuda.tar.gz.
+- **Чистый CPU (AVX2 / NEON, без GPU):** сборка и компилятор не нужны, распакуйте cuckoo-engine-bin-linux-x86_64-cpu.tar.gz (либо передайте `--backend cpu` на macOS ARM64), число потоков задаётся ключом `--threads`.
 
 ```bash
-# 1. Скачать контейнер весов и конфиг с Hugging Face
+# 1. Скачать контейнер весов и конфиг с Hugging Face, распаковать бинарный SDK под платформу
 huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
   whisper_large_v3_cuckoo.sph config.json --local-dir .
+tar -xzf cuckoo-engine-bin-macos-arm64-metal.tar.gz
+export CUCKOO_ENGINE_DIR="$PWD/cuckoo-engine-bin-macos-arm64-metal"
 
-# 2. Автономная проверка целостности и модульных тестов (0 GPU)
+# 2. Автономная проверка целостности, ABI-самотест и модульные тесты (0 GPU, без внешних пакетов)
 python3 verification/verify_repo_integrity.py
-python3 -m unittest discover -s tests -v
+python3 run_whisper.py --self-test
+python3 -O -m unittest discover -s tests -v
 
-# 3. Запуск на GPU (автовыбор MLX Metal или CUDA C++17 / Triton; --vad auto отсекает тишину и шум)
-python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --vad auto --srt sample.srt
+# 3. Прямой запуск C++17 CLI без Python (16 кГц моно WAV)
+"$CUCKOO_ENGINE_DIR/bin/cuckoo_asr" --model whisper_large_v3_cuckoo.sph \
+  --audio sample.wav --backend auto --whisper-active-frames --json
 
-# 4. Локальный OpenAI-совместимый HTTP-сервер (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
-python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --port 8000 --vad auto
+# 4. Python ctypes SDK без внешних зависимостей (python/cuckoo_engine.py)
+python3 -c '
+import sys; sys.path.insert(0, "python")
+from cuckoo_engine import CuckooModel
+with CuckooModel("whisper_large_v3_cuckoo.sph") as m, m.create_session(backend="auto") as s:
+    r = s.transcribe_wav("sample.wav")
+    print(r.backend_name, f"{r.rtfx:.1f}x RT:", r.text)
+'
+
+# 5. Полный CLI репозитория (MP3/M4A/WAV, автоопределение языка, VAD, субтитры SRT/VTT)
+pip install -r requirements.txt
+python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 \
+  --backend auto --lang auto --vad auto --srt sample.srt
+
+# 6. Локальный OpenAI-совместимый HTTP-сервер (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
+python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --backend auto --port 8000 --vad auto
 curl -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
   -F file=@sample.mp3 -F model=whisper-large-v3-cuckoo -F response_format=verbose_json
 
-# 5. Воспроизведение полных бенчмарков (Open ASR и FLEURS)
+# 7. Воспроизведение полных бенчмарков (Open ASR и FLEURS)
 python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
-
-# 6. Сборка нативного C++17 CPU (и CUDA при наличии nvcc)
-cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/cuckoo_build --parallel
-/tmp/cuckoo_build/cuckoo_whisper --self-test
-/tmp/cuckoo_build/cuckoo_whisper -m whisper_large_v3_cuckoo.sph -w sample.wav -l auto -t 4
 ```
 
 Флаг `--vad auto` отсекает длинную тишину и фоновый шум через Silero VAD (если установлен) либо встроенный спектральный детектор без внешних зависимостей, а `--no-pi0` включает расчёт полных 30 секунд на коротких клипах. HTTP-сервер работает со стандартным OpenAI Python SDK при указании адреса http://127.0.0.1:8000/v1.
@@ -119,10 +135,11 @@ cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp
 ## Содержимое репозитория
 
 - `article/`: основная статья релиза ([RU](article/ARTICLE_RU.md), [EN](article/ARTICLE_EN.md)).
-- `run_whisper.py`, `server_whisper.py`, `eval.py` и requirements-файлы: CLI, Python API, OpenAI-совместимый HTTP-сервер и скрипт оценки.
-- `engine/`: движки Metal/MLX (`metal_mlx/`), нативный CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), чистый C++17 CPU (`cpu_cpp/`) и модуль VAD (`vad.py`) со сборкой `CMakeLists.txt`.
+- `include/sph/` и `python/cuckoo_engine.py`: замороженные C11-заголовки ABI и Python ctypes SDK без зависимостей для бинарного рантайма `libsph_shared`.
+- `run_whisper.py`, `server_whisper.py`, `eval.py` и `requirements.txt`: единый CLI, Python API, OpenAI-совместимый HTTP-сервер и скрипт оценки.
+- `engine/vad.py`: встроенный спектральный детектор голосовой активности с опциональной поддержкой Silero VAD.
 - `converter/`: скрипт сборки контейнера ([`convert_whisper_large_v3_to_sph.py`](converter/convert_whisper_large_v3_to_sph.py)).
-- `tests/`: автономные модульные и математические тесты (`python3 -m unittest discover -s tests -v`).
+- `tests/`: автономные модульные, ABI и математические тесты (`python3 -O -m unittest discover -s tests -v`).
 - `cards/`, `docs/`, `verification/`: карточки RU/EN, [спецификация формата](docs/SPH_V30_WHISPER_SPEC.md), сертификат метрик и верификатор.
 
 ## Цитирование
@@ -149,4 +166,4 @@ cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp
 
 ## Лицензия и патентное уведомление
 
-Код движков, формат `.sph` и сжатые веса распространяются по лицензии **Cuckoo Non-Commercial Research License v1.0** ([LICENSE](LICENSE)) исключительно для некоммерческих исследований и личной оценки. **No patent license is granted for commercial use.** Приоритет защищён патентными заявками РФ (ФИПС) № 2026137954, № 2026137952, № 2026138012, № 2026138010 и № 2026138007. Уведомление об исходной базовой модели openai/whisper-large-v3 (Apache-2.0) сохранено в [DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md).
+Обёртки SDK, CLI-утилиты, формат `.sph`, конвертер и сжатые веса распространяются по лицензии **Cuckoo Non-Commercial Research License v1.0** ([LICENSE](LICENSE)) исключительно для некоммерческих исследований и личной оценки. **No patent license is granted for commercial use.** Приоритет защищён патентными заявками РФ (ФИПС) № 2026137954, № 2026137952, № 2026138012, № 2026138010 и № 2026138007. Уведомление об исходной базовой модели openai/whisper-large-v3 (Apache-2.0) сохранено в [DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md).

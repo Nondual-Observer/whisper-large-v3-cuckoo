@@ -315,10 +315,10 @@ class WhisperRequestHandler(BaseHTTPRequestHandler):
 def main() -> None:
     ap = argparse.ArgumentParser(description="OpenAI-compatible HTTP API server for Whisper-Large-v3 Cuckoo")
     ap.add_argument("--sph", default=None, help="Path to whisper_large_v3_cuckoo.sph")
-    ap.add_argument("--backend", choices=["auto", "mlx", "cuda", "cuda_triton", "cpu"], default="auto")
-    ap.add_argument("--device", default=None, help="CUDA/PyTorch device (e.g. 'cuda', 'cuda:0', 'cpu')")
-    ap.add_argument("--threads", "-t", type=int, default=0, help="CPU thread count when --backend cpu is used")
-    ap.add_argument("--cpu-bin", default=None, help="Optional compiled C++ CPU binary path")
+    ap.add_argument("--backend", choices=["auto", "metal", "cuda", "cpu"], default="auto")
+    ap.add_argument("--threads", "-t", type=int, default=0, help="CPU worker threads (0 = auto)")
+    ap.add_argument("--lib-path", default=None, help="Optional explicit path to libsph_shared.{dylib,so,dll}")
+    ap.add_argument("--asr-bin", default=None, help="Optional explicit path to cuckoo_asr binary")
     ap.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     ap.add_argument("--vad", choices=["off", "auto", "energy", "silero"], default="off", help="Default VAD mode")
@@ -329,7 +329,13 @@ def main() -> None:
 
     if args.max_tokens < 1 or args.max_tokens > 448:
         ap.error("--max-tokens must be in 1..448")
-    model = load_whisper(args.sph, backend=args.backend, device=args.device, threads=args.threads, cpu_bin=args.cpu_bin)
+    model = load_whisper(
+        args.sph,
+        backend=args.backend,
+        threads=args.threads,
+        lib_path=args.lib_path,
+        asr_bin=args.asr_bin,
+    )
     srv = WhisperHTTPServer(
         (args.host, args.port),
         model=model,

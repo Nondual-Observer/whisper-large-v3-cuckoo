@@ -9,7 +9,7 @@
     "size_gib": 0.901,
     "fp16_weights_mib": 2940.67,
     "compression_ratio_vs_fp16": 3.186,
-    "sha256": "458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca",
+    "sha256": "36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84",
     "quant_counts": {
       "u4_s63": 425,
       "i8_g64": 88,

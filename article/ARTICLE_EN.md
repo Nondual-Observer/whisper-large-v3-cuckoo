@@ -161,7 +161,7 @@ This release carries four explicit limitations:
 | :--- | :--- |
 | Filename | `whisper_large_v3_cuckoo.sph` |
 | Exact Size | 0.90 GB (base-1024; 967,932,186 bytes) |
-| SHA-256 | `458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca` |
+| SHA-256 | `36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84` |
 | External Calibration Corpora | 0 (12-block selection from 3 short test clips) |
 
 ### References

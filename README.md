@@ -10,7 +10,7 @@
 > **License:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
 > **Patent Pending (FIPS, RU):** No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, No. 2026138007.
 
-Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognition model (1.54B parameters, 100 languages) into a single standalone 4-bit file without fine-tuning. Weights, norms, mel filterbanks, and tokenizer assets live inside `whisper_large_v3_cuckoo.sph`, while zero-unpack engines run natively on Apple Silicon (MLX Metal), NVIDIA GPUs (CUDA C++17 and Python Triton), and pure CPU (C++17). Full analysis and protocols are published in the [release article](article/ARTICLE_EN.md).
+Whisper-Large-v3 Cuckoo packs the full openai/whisper-large-v3 speech recognition model (1.54B parameters, 100 languages) into a single standalone 4-bit file without fine-tuning. Weights, norms, mel filterbanks, and tokenizer assets live inside `whisper_large_v3_cuckoo.sph`, executed through the prebuilt Cuckoo Binary SDK (Apple Metal, NVIDIA CUDA, and pure CPU AVX2 / NEON) via frozen C11 runtime headers (`include/sph/*.h`), the zero-dependency `cuckoo_asr` CLI, and zero-dependency Python ctypes bindings (`python/cuckoo_engine.py`). Full analysis and protocols are published in the [release article](article/ARTICLE_EN.md).
 
 ![Model Specifications: 16-bit, 4-bit, and Cuckoo](cards/card_whisper_cuckoo_01_specs_en.png)
 
@@ -75,43 +75,59 @@ On corporate conference calls in Earnings-22, Cuckoo reduces repetition loops 4 
 
 *Native CUDA C++17 on NVIDIA Tesla T4 (1.22 – 1.29 GB VRAM; AMI-Cleaned on Apple M1 Max MLX), greedy decoding (beam = 1) with official Open ASR English normalization and zero ceiling cutoffs across 71,274 clips and 162.79 hours (AMI 7,805 / 8.70 h / 1 loop; GigaSpeech 18,757 / 35.14 h / 8 loops; VoxPopuli 628 / 1.98 h / 0 loops; Earnings-22 341 / 1.92 h / 0 loops; SPGISpeech 39,341 / 100.00 h / 14 loops; URGENT noisy 1,000 / 1.92 h / 0 loops; URGENT Clean 1,000 / 1.92 h / 0 loops; Monsoon 2,102 / 5.62 h / 4 loops; VoiceCodeBench 300 / 5.59 h / 0 loops; 27 loops total). Across all 19 complete unique splits in both tables, total verified coverage reaches 85,521 clips (197.9 hours) with 0% ceiling cutoffs.*
 
-## Weight File
+## Weight Container and Prebuilt Binary SDK
 
 | File | Role | Exact Size | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `whisper_large_v3_cuckoo.sph` | Standalone 4-bit container | 0.90 GB (967,932,186 bytes) | `458ebfed2f6aa6bbc9d7296cedaac6553bcdac83fcc0ee3a8a668b5f0eca06ca` |
+| `whisper_large_v3_cuckoo.sph` | Standalone 4-bit container (embedded mel + vocab) | 0.90 GB (967,932,186 bytes) | `36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84` |
 | `config.json` | Hugging Face metadata & architecture descriptor | 0.9 KB | see `SHA256SUMS.txt` |
+| cuckoo-engine-bin-macos-arm64-metal.tar.gz | Prebuilt macOS Apple Silicon binary SDK (Metal + NEON) | 1.22 MB (1,218,144 bytes) | `176a3002e3e075f685266c7f9b559d5900d337b3df22b239378ef6cb25021fcb` |
+| cuckoo-engine-bin-linux-x86_64-cuda.tar.gz | Prebuilt Linux x86_64 binary SDK (NVIDIA CUDA + AVX2) | 8.35 MB (8,352,848 bytes) | `b34fdcbc53b25b6acc68acb7db515315c5f1f805ca9a46f73bb2d6982b62d486` |
+| cuckoo-engine-bin-linux-x86_64-cpu.tar.gz | Prebuilt Linux x86_64 binary SDK (Pure CPU AVX2) | 1.17 MB (1,171,423 bytes) | `aee308041b9266fab2791509e2771a25002aa7713bdfe4b12f62111c831c6127` |
 
-## Engines and Quickstart
+## Prebuilt Binary SDK and Quickstart
 
-- **Apple Silicon (MLX Metal):** macOS 8 – 16 GB RAM, `pip install -r requirements-mlx.txt`, direct Metal kernels.
-- **NVIDIA GPU (CUDA C++17 or PyTorch Triton):** Linux or Windows 4+ GB VRAM, build via `CMakeLists.txt` with CUDA Toolkit or `pip install -r requirements-cuda.txt`.
-- **Pure CPU (C++17, zero GPU):** no Python required, build via CMake for x86_64 (AVX2) and ARM64, thread count `-t`.
+- **Apple Silicon (Metal + NEON):** macOS 8 – 16 GB RAM, unpack cuckoo-engine-bin-macos-arm64-metal.tar.gz into the repository folder or point `CUCKOO_ENGINE_DIR` at the unpacked directory.
+- **NVIDIA GPU (CUDA + AVX2):** Linux x86_64 with 4+ GB VRAM, unpack cuckoo-engine-bin-linux-x86_64-cuda.tar.gz.
+- **Pure CPU (AVX2 / NEON, zero GPU):** no compiler or GPU required, unpack cuckoo-engine-bin-linux-x86_64-cpu.tar.gz (or use `--backend cpu` on macOS ARM64), thread count `--threads`.
 
 ```bash
-# 1. Download the weight container and config from Hugging Face
+# 1. Download the weight container and config from Hugging Face, and unpack the matching Binary SDK bundle
 huggingface-cli download Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo \
   whisper_large_v3_cuckoo.sph config.json --local-dir .
+tar -xzf cuckoo-engine-bin-macos-arm64-metal.tar.gz
+export CUCKOO_ENGINE_DIR="$PWD/cuckoo-engine-bin-macos-arm64-metal"
 
-# 2. Offline integrity and unit test check (0 GPU)
+# 2. Offline integrity, ABI self-test, and unit test check (0 GPU, zero external dependencies)
 python3 verification/verify_repo_integrity.py
-python3 -m unittest discover -s tests -v
+python3 run_whisper.py --self-test
+python3 -O -m unittest discover -s tests -v
 
-# 3. Transcribe on GPU (auto-selects MLX Metal or CUDA C++17 / Triton; add --vad auto for noisy/silent streams)
-python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 --lang auto --vad auto --srt sample.srt
+# 3. Direct zero-dependency C++17 CLI (16 kHz mono WAV, no Python required)
+"$CUCKOO_ENGINE_DIR/bin/cuckoo_asr" --model whisper_large_v3_cuckoo.sph \
+  --audio sample.wav --backend auto --whisper-active-frames --json
 
-# 4. Drop-in OpenAI-compatible HTTP server (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
-python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --port 8000 --vad auto
+# 4. Zero-dependency Python ctypes SDK (python/cuckoo_engine.py)
+python3 -c '
+import sys; sys.path.insert(0, "python")
+from cuckoo_engine import CuckooModel
+with CuckooModel("whisper_large_v3_cuckoo.sph") as m, m.create_session(backend="auto") as s:
+    r = s.transcribe_wav("sample.wav")
+    print(r.backend_name, f"{r.rtfx:.1f}x RT:", r.text)
+'
+
+# 5. Full repository CLI (MP3/M4A/WAV, auto language, VAD, SRT/VTT subtitles)
+pip install -r requirements.txt
+python3 run_whisper.py --sph whisper_large_v3_cuckoo.sph --audio sample.mp3 \
+  --backend auto --lang auto --vad auto --srt sample.srt
+
+# 6. Drop-in OpenAI-compatible HTTP server (/v1/audio/transcriptions, /v1/audio/translations, /v1/models, /health)
+python3 server_whisper.py --sph whisper_large_v3_cuckoo.sph --backend auto --port 8000 --vad auto
 curl -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
   -F file=@sample.mp3 -F model=whisper-large-v3-cuckoo -F response_format=verbose_json
 
-# 5. Reproduce Open ASR and FLEURS benchmarks
+# 7. Reproduce Open ASR and FLEURS benchmarks
 python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
-
-# 6. Build native C++17 CPU (and CUDA when nvcc is available)
-cmake -S . -B /tmp/cuckoo_build -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/cuckoo_build --parallel
-/tmp/cuckoo_build/cuckoo_whisper --self-test
-/tmp/cuckoo_build/cuckoo_whisper -m whisper_large_v3_cuckoo.sph -w sample.wav -l auto -t 4
 ```
 
 Pass `--vad auto` to filter long silence and broadband noise via Silero VAD when installed or the built-in spectral-energy detector, and pass `--no-pi0` to run full 30-second encoder frames on short clips. The HTTP server works with any OpenAI Python SDK client pointed at http://127.0.0.1:8000/v1.
@@ -119,10 +135,11 @@ Pass `--vad auto` to filter long silence and broadband noise via Silero VAD when
 ## Repository Layout
 
 - `article/`: main release article ([EN](article/ARTICLE_EN.md), [RU](article/ARTICLE_RU.md)).
-- `run_whisper.py`, `server_whisper.py`, `eval.py`, and requirements files: unified CLI, Python API, OpenAI-compatible HTTP server, and benchmark evaluator.
-- `engine/`: Metal/MLX (`metal_mlx/`), native CUDA C++17 (`cuda_cpp/`), CUDA/Triton (`cuda_triton/`), pure C++17 CPU (`cpu_cpp/`), and voice activity detection (`vad.py`) with `CMakeLists.txt`.
+- `include/sph/` and `python/cuckoo_engine.py`: frozen C11 runtime ABI headers and zero-dependency Python ctypes SDK for the prebuilt binary runtime (`libsph_shared`).
+- `run_whisper.py`, `server_whisper.py`, `eval.py`, and `requirements.txt`: unified CLI, Python API, OpenAI-compatible HTTP server, and benchmark evaluator.
+- `engine/vad.py`: standalone spectral-energy voice activity detector with optional Silero VAD bridge.
 - `converter/`: container builder ([`convert_whisper_large_v3_to_sph.py`](converter/convert_whisper_large_v3_to_sph.py)).
-- `tests/`: standalone unit and math tests (`python3 -m unittest discover -s tests -v`).
+- `tests/`: standalone unit, ABI, and math tests (`python3 -O -m unittest discover -s tests -v`).
 - `cards/`, `docs/`, `verification/`: EN/RU cards, [format specification](docs/SPH_V30_WHISPER_SPEC.md), metrics certificate, and integrity verifier.
 
 ## Citation
@@ -149,4 +166,4 @@ This work is developed as independent open research. Support funds compute and p
 
 ## License and Patent Notice
 
-The engine code, `.sph` container format, and quantized weights are distributed under the **Cuckoo Non-Commercial Research License v1.0** ([LICENSE](LICENSE)) strictly for non-commercial research and personal evaluation. **No patent license is granted for commercial use.** Priority is protected by Russian Patent Applications (FIPS) No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, and No. 2026138007. Upstream attribution for openai/whisper-large-v3 (Apache-2.0) is retained in [DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md).
+The SDK bindings, CLI wrappers, `.sph` container format, converter, and quantized weights are distributed under the **Cuckoo Non-Commercial Research License v1.0** ([LICENSE](LICENSE)) strictly for non-commercial research and personal evaluation. **No patent license is granted for commercial use.** Priority is protected by Russian Patent Applications (FIPS) No. 2026137954, No. 2026137952, No. 2026138012, No. 2026138010, and No. 2026138007. Upstream attribution for openai/whisper-large-v3 (Apache-2.0) is retained in [DATASETS_AND_LICENSES.md](DATASETS_AND_LICENSES.md).

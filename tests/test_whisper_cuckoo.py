@@ -33,11 +33,8 @@ from converter.convert_whisper_large_v3_to_sph import (  # noqa: E402
     select_i8_promotion_set,
     sinusoids_np,
 )
+from python import cuckoo_engine as sdk  # noqa: E402
 import run_whisper  # noqa: E402
-
-HAS_TORCH = importlib.util.find_spec("torch") is not None
-HAS_MLX = importlib.util.find_spec("mlx") is not None
-HAS_TIKTOKEN = importlib.util.find_spec("tiktoken") is not None
 
 
 def _write_pcm16_wav(path: Path, samples: np.ndarray, sr: int = 16000, channels: int = 1) -> None:
@@ -125,160 +122,98 @@ class TestConverterAndQuantization(unittest.TestCase):
         self.assertLess(rel_err8, 0.01)
 
 
-@unittest.skipUnless(HAS_TORCH and HAS_TIKTOKEN, "torch or tiktoken not installed")
-class TestCudaEngineUnit(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        from engine.cuda_triton import cuckoo_whisper_cuda as cwc
-        cls.cwc = cwc
+class TestVariantBSDKAndPromptContract(unittest.TestCase):
+    """Weight-free Variant-B Binary SDK, C11 ABI parity, prompt contract, and purity checks."""
 
-    def test_language_normalization(self) -> None:
-        self.assertIsNone(self.cwc.normalize_language("auto"))
-        self.assertIsNone(self.cwc.normalize_language(None))
-        self.assertEqual(self.cwc.normalize_language("EN"), "en")
-        self.assertEqual(self.cwc.normalize_language("russian"), "ru")
-        self.assertEqual(self.cwc.normalize_language("mandarin"), "zh")
+    def test_frozen_c11_abi_headers_and_constants(self) -> None:
+        req_headers = (
+            "sph_format.h",
+            "sph_gpu.h",
+            "sph_moe_kv.h",
+            "sph_reader.h",
+            "sph_runtime.h",
+            "sph_simd.h",
+        )
+        for name in req_headers:
+            self.assertTrue((REPO / "include" / "sph" / name).is_file(), f"Missing frozen header: {name}")
+        vals = sdk.verify_abi_constants_against_header(REPO / "include" / "sph" / "sph_format.h")
+        self.assertEqual(len(vals), len(sdk.SPH_STATUS_MAP))
+        self.assertEqual(vals["SPH_ERR_UNSUPPORTED_FEATURE"], 6)
+        sdk._verify_abi_struct_sizes()
+
+    def test_zero_kernel_sources_or_native_binaries_in_repo(self) -> None:
+        banned_exts = {".cpp", ".cu", ".cuh", ".mm", ".metal", ".hpp", ".inl", ".dylib", ".so", ".dll"}
+        found = [
+            str(p.relative_to(REPO))
+            for p in REPO.rglob("*")
+            if p.is_file() and ".git" not in p.parts and p.suffix.lower() in banned_exts
+        ]
+        self.assertEqual(found, [], f"Unexpected kernel sources or binaries found: {found}")
+
+    def test_language_normalization_and_prompt_builder(self) -> None:
+        self.assertIsNone(run_whisper.normalize_language("auto"))
+        self.assertIsNone(run_whisper.normalize_language(None))
+        self.assertEqual(run_whisper.normalize_language("EN"), "en")
+        self.assertEqual(run_whisper.normalize_language("russian"), "ru")
+        self.assertEqual(run_whisper.normalize_language("mandarin"), "zh")
         with self.assertRaises(ValueError):
-            self.cwc.normalize_language("klingon")
+            run_whisper.normalize_language("klingon")
 
-    def test_srt_formatting(self) -> None:
-        self.assertEqual(self.cwc.format_srt_ts(0.0), "00:00:00,000")
-        self.assertEqual(self.cwc.format_srt_ts(3661.25), "01:01:01,250")
-        srt = self.cwc.format_srt([
-            {"start": 0.0, "end": 2.5, "text": "Hello world"},
-            {"start": 2.5, "end": 4.0, "text": "   "},
-            {"start": 4.0, "end": 6.1, "text": "Second line"},
-        ])
-        self.assertEqual(
-            srt,
-            "1\n00:00:00,000 --> 00:00:02,500\nHello world\n\n"
-            "2\n00:00:04,000 --> 00:00:06,100\nSecond line\n",
+        self.assertEqual(run_whisper.build_whisper_prompt_ids("auto", "transcribe"), [50258])
+        self.assertEqual(run_whisper.build_whisper_prompt_ids("en", "transcribe"), [50258, 50259, 50360, 50364])
+        self.assertEqual(run_whisper.build_whisper_prompt_ids("russian", "translate"), [50258, 50263, 50359, 50364])
+        self.assertEqual(run_whisper.build_whisper_prompt_ids("yue", "transcribe"), [50258, 50358, 50360, 50364])
+        self.assertEqual(run_whisper.detect_language_from_tokens([50263, 42]), "ru")
+        self.assertEqual(run_whisper.detect_language_from_tokens([12, 34], fallback="en"), "en")
+        with self.assertRaises(ValueError):
+            run_whisper.build_whisper_prompt_ids("en", "invalid_task")
+
+    def test_sdk_discovery_via_env_and_missing_sdk_diagnostics(self) -> None:
+        lib_name = "libsph_shared.dylib" if sys.platform == "darwin" else (
+            "sph_shared.dll" if sys.platform == "win32" else "libsph_shared.so"
         )
-
-    def test_smart_chunking_valley_and_continuity(self) -> None:
-        sr = 16000
-        short = np.zeros(sr * 10, dtype=np.float32)
-        self.assertEqual(self.cwc.split_audio_30s(short), [(0, len(short))])
-
-        wav = np.full(sr * 65, 0.4, dtype=np.float32)
-        wav[sr * 24 : sr * 26] = 0.0
-        # Default fixed 30s slicing (no energy-valley guessing)
-        fixed_spans = self.cwc.split_audio_30s(wav, experimental_silence_split=False)
-        self.assertEqual(fixed_spans, [(0, sr * 30), (sr * 30, sr * 60), (sr * 60, len(wav))])
-
-        # Optional experimental silence-valley split
-        spans = self.cwc.split_audio_30s(wav, experimental_silence_split=True)
-        self.assertGreaterEqual(len(spans), 2)
-        self.assertEqual(spans[0][0], 0)
-        self.assertEqual(spans[-1][1], len(wav))
-        self.assertGreaterEqual(spans[0][1], sr * 24)
-        self.assertLessEqual(spans[0][1], sr * 26)
-        for i in range(1, len(spans)):
-            self.assertEqual(spans[i][0], spans[i - 1][1])
-            self.assertLessEqual(spans[i][1] - spans[i][0], sr * 30)
-
-    def test_wav_loader_and_short_audio(self) -> None:
+        cli_name = "cuckoo_asr.exe" if sys.platform == "win32" else "cuckoo_asr"
         with tempfile.TemporaryDirectory() as td:
-            p_mono = Path(td) / "mono.wav"
-            sig = (np.sin(np.linspace(0, 20, 8000)) * 0.5).astype(np.float32)
-            _write_pcm16_wav(p_mono, sig, sr=16000, channels=1)
-            loaded = self.cwc.load_audio_mono_16k_np(p_mono)
-            self.assertEqual(loaded.shape, (8000,))
-            self.assertLess(float(np.max(np.abs(loaded - sig))), 1e-3)
+            td_p = Path(td)
+            (td_p / "lib").mkdir()
+            (td_p / "bin").mkdir()
+            fake_lib = td_p / "lib" / lib_name
+            fake_cli = td_p / "bin" / cli_name
+            fake_lib.write_bytes(b"")
+            fake_cli.write_bytes(b"")
+            old_dir = os.environ.get("CUCKOO_ENGINE_DIR")
+            old_lib = os.environ.get("CUCKOO_LIB_PATH")
+            old_cli = os.environ.get("CUCKOO_ASR_BIN")
+            try:
+                os.environ["CUCKOO_ENGINE_DIR"] = str(td_p)
+                os.environ.pop("CUCKOO_LIB_PATH", None)
+                os.environ.pop("CUCKOO_ASR_BIN", None)
+                self.assertEqual(run_whisper.find_sdk_library(), str(fake_lib.resolve()))
+                self.assertEqual(run_whisper.find_asr_cli(), str(fake_cli.resolve()))
+            finally:
+                for k, v in (("CUCKOO_ENGINE_DIR", old_dir), ("CUCKOO_LIB_PATH", old_lib), ("CUCKOO_ASR_BIN", old_cli)):
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
 
-            p_stereo = Path(td) / "stereo.wav"
-            st = np.stack([sig, sig], axis=1).reshape(-1)
-            _write_pcm16_wav(p_stereo, st, sr=16000, channels=2)
-            loaded_st = self.cwc.load_audio_mono_16k_np(p_stereo)
-            self.assertEqual(loaded_st.shape, (8000,))
-
+            # Missing explicit SDK path raises clear FileNotFoundError
+            fake_sph = td_p / "dummy.sph"
+            fake_sph.write_bytes(SPH3_MAGIC)
             with self.assertRaises(FileNotFoundError):
-                self.cwc.load_audio_mono_16k_np(Path(td) / "missing.wav")
+                run_whisper.CuckooWhisper(fake_sph, lib_path=td_p / "does_not_exist.so")
 
-    def test_corrupt_sph_rejected_cleanly(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            bad = Path(td) / "bad.sph"
-            bad.write_bytes(b"NOTSPH30" + struct.pack("<II", 3, 2) + b"{}")
-            with self.assertRaises(ValueError):
-                self.cwc.CuckooWhisperTorch(bad, device="cpu")
-
-            trunc = Path(td) / "trunc.sph"
-            trunc.write_bytes(SPH3_MAGIC[:4])
-            with self.assertRaises(ValueError):
-                self.cwc.CuckooWhisperTorch(trunc, device="cpu")
-
-    def test_cpu_kernel_parity_self_test(self) -> None:
-        res = self.cwc.run_synthetic_kernel_self_test(device="cpu")
-        self.assertEqual(res["device"], "cpu")
-        self.assertLess(res["k1280_r1280_m1"]["u4_diff"], 1e-2)
-        self.assertLess(res["k1280_r3840_m1"]["u4_diff"], 1e-2)
-        self.assertLess(res["k5120_r1280_m1"]["u4_diff"], 1e-2)
-        self.assertLess(res["k5120_r64_m37"]["i8_diff"], 1e-2)
-
-    def test_pi0_compressed_sdpa_exact_parity(self) -> None:
-        import torch
-        import torch.nn.functional as F
-
-        rng = np.random.RandomState(2026)
-        H, HD = 4, 64
-        mult = [1, 1, 1, 1, 1, 1, 5, 7, 9, 8]  # sum = 35
-        q = torch.from_numpy((rng.randn(1, H, 1, HD) * 0.2).astype(np.float32))
-        kc = torch.from_numpy((rng.randn(1, H, len(mult), HD) * 0.2).astype(np.float32))
-        vc = torch.from_numpy((rng.randn(1, H, len(mult), HD) * 0.2).astype(np.float32))
-        log_m = torch.log(torch.tensor(mult, dtype=torch.float32)).view(1, 1, 1, len(mult))
-
-        # Expand compressed keys/values by exact multiplicity
-        idx_exp = torch.tensor([i for i, m in enumerate(mult) for _ in range(m)], dtype=torch.long)
-        ke = kc[:, :, idx_exp, :]
-        ve = vc[:, :, idx_exp, :]
-
-        scale = HD ** -0.5
-        out_comp = F.scaled_dot_product_attention(q, kc, vc, attn_mask=log_m, scale=scale)
-        out_exp = F.scaled_dot_product_attention(q, ke, ve, scale=scale)
-        self.assertLess(float((out_comp - out_exp).abs().max().item()), 1e-5)
-
-        # Verify padded cap with -inf mask preserves exact result
-        cap = 16
-        k_pad = torch.zeros((1, H, cap, HD), dtype=torch.float32)
-        v_pad = torch.zeros((1, H, cap, HD), dtype=torch.float32)
-        cbias = torch.full((1, 1, 1, cap), float("-inf"), dtype=torch.float32)
-        k_pad[:, :, : len(mult), :] = kc
-        v_pad[:, :, : len(mult), :] = vc
-        cbias[:, :, :, : len(mult)] = log_m
-        out_pad = F.scaled_dot_product_attention(q, k_pad, v_pad, attn_mask=cbias, scale=scale)
-        self.assertLess(float((out_pad - out_exp).abs().max().item()), 1e-5)
-
-
-@unittest.skipUnless(HAS_MLX and HAS_TIKTOKEN, "mlx or tiktoken not installed")
-class TestMlxEngineUnit(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        from engine.metal_mlx import cuckoo_whisper_mlx as cwm
-        cls.cwm = cwm
-
-    def test_corrupt_sph_rejected_cleanly(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            bad = Path(td) / "bad.sph"
-            bad.write_bytes(b"NOTSPH30" + struct.pack("<II", 3, 2) + b"{}")
-            with self.assertRaises(ValueError):
-                self.cwm.CuckooWhisperMLX(bad)
-
-            trunc = Path(td) / "trunc.sph"
-            trunc.write_bytes(SPH3_MAGIC[:4])
-            with self.assertRaises(ValueError):
-                self.cwm.CuckooWhisperMLX(trunc)
-
-    def test_srt_formatting(self) -> None:
-        srt = self.cwm.format_srt([
-            {"start": 0.0, "end": 2.5, "text": "Hello world"},
-            {"start": 2.5, "end": 4.0, "text": "   "},
-            {"start": 4.0, "end": 6.1, "text": "Second line"},
-        ])
-        self.assertEqual(
-            srt,
-            "1\n00:00:00,000 --> 00:00:02,500\nHello world\n\n"
-            "2\n00:00:04,000 --> 00:00:06,100\nSecond line\n",
+    def test_detect_best_backend_and_cli_self_test(self) -> None:
+        self.assertIn(run_whisper.detect_best_backend(), ("metal", "cuda", "cpu"))
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        proc = subprocess.run(
+            [sys.executable, "-O", str(REPO / "run_whisper.py"), "--self-test"],
+            capture_output=True,
+            text=True,
+            env=env,
         )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("[PASS] Whisper-Large-v3 Cuckoo Binary SDK self-test", proc.stdout)
 
 
 class TestRunnerCLI(unittest.TestCase):
@@ -305,126 +240,6 @@ class TestRunnerCLI(unittest.TestCase):
         self.assertEqual(p_ok.returncode, 0)
         p_bad = subprocess.run([sys.executable, str(REPO / "run_whisper.py"), "--max-tokens", "0"], capture_output=True, text=True, env=env)
         self.assertNotEqual(p_bad.returncode, 0)
-
-
-class TestCudaCppWrapperUnit(unittest.TestCase):
-    """Pure-Python / shared-lib unit tests for engine/cuda_cpp/cuckoo_whisper_cuda_cpp.py (no torch required)."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        from engine.cuda_cpp import cuckoo_whisper_cuda_cpp as cwcpp
-        cls.cwcpp = cwcpp
-
-    def test_parse_cuda_device_id(self) -> None:
-        self.assertEqual(self.cwcpp.parse_cuda_device_id(None), 0)
-        self.assertEqual(self.cwcpp.parse_cuda_device_id("auto"), 0)
-        self.assertEqual(self.cwcpp.parse_cuda_device_id("cuda"), 0)
-        self.assertEqual(self.cwcpp.parse_cuda_device_id("cuda:1"), 1)
-        self.assertEqual(self.cwcpp.parse_cuda_device_id(2), 2)
-        self.assertEqual(self.cwcpp.parse_cuda_device_id("3"), 3)
-        for bad in (-1, 64, "cuda:99", "abc", True):
-            with self.assertRaises(ValueError):
-                self.cwcpp.parse_cuda_device_id(bad)
-
-    def test_format_srt_and_native_wav_detection(self) -> None:
-        srt = self.cwcpp.format_srt([
-            {"start": 0.0, "end": 1.25, "text": " Hello world "},
-            {"start": 1.25, "end": 2.0, "text": "   "},
-            {"start": 2.5, "end": 65.5, "text": "Second line"},
-        ])
-        self.assertEqual(
-            srt,
-            "1\n00:00:00,000 --> 00:00:01,250\nHello world\n\n"
-            "2\n00:00:02,500 --> 00:01:05,500\nSecond line\n",
-        )
-        with tempfile.TemporaryDirectory() as td:
-            p_ok = Path(td) / "ok.wav"
-            with wave.open(str(p_ok), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(16000)
-                wf.writeframes(b"\x00\x00" * 160)
-            self.assertTrue(self.cwcpp._is_native_16k_mono_wav(p_ok))
-
-            p_44k = Path(td) / "bad_sr.wav"
-            with wave.open(str(p_44k), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(44100)
-                wf.writeframes(b"\x00\x00" * 160)
-            self.assertFalse(self.cwcpp._is_native_16k_mono_wav(p_44k))
-            self.assertFalse(self.cwcpp._is_native_16k_mono_wav(Path(td) / "clip.mp3"))
-
-    def test_cuda_cpp_shared_lib_self_test_when_built(self) -> None:
-        lib_cands = [
-            REPO / "build" / "libcuckoo_whisper_cuda.so",
-            REPO / "build" / "libcuckoo_whisper_cuda.dylib",
-        ]
-        if not any(p.exists() for p in lib_cands):
-            self.skipTest("libcuckoo_whisper_cuda not built in local build/")
-        msg = self.cwcpp.run_cuda_cpp_self_test("cuda:0")
-        self.assertIn("[PASS] CUDA C++17 27/27 kernels", msg)
-        self.assertIn("CAUSAL=OK", msg)
-        self.assertIn("GRAPH=OK", msg)
-
-    def test_cpp17_cpu_cmake_build_and_utf8_self_test(self) -> None:
-        import shutil
-        if shutil.which("cmake") is None:
-            self.skipTest("cmake not installed")
-        with tempfile.TemporaryDirectory() as td:
-            subprocess.run(
-                ["cmake", "-S", str(REPO), "-B", td, "-DCMAKE_BUILD_TYPE=Release", "-DCUCKOO_ENABLE_CUDA=OFF"],
-                capture_output=True, text=True, check=True,
-            )
-            subprocess.run(["cmake", "--build", td, "--parallel"], capture_output=True, text=True, check=True)
-            bin_cands = [Path(td) / "cuckoo_whisper", Path(td) / "Release" / "cuckoo_whisper.exe", Path(td) / "cuckoo_whisper.exe"]
-            cpu_bin = next((p for p in bin_cands if p.exists()), None)
-            self.assertIsNotNone(cpu_bin)
-            proc = subprocess.run([str(cpu_bin), "--self-test"], capture_output=True, text=True, check=True)
-            self.assertIn("[PASS] Whisper CPU SIMD", proc.stdout)
-            self.assertIn("UTF8_OK", proc.stdout)
-
-            # Security & boundary checks on compiled C++17 CPU binary
-            zero_wav = Path(td) / "zero.wav"
-            _write_pcm16_wav(zero_wav, np.zeros(0, dtype=np.float32), sr=16000)
-
-            # 1) Directory passed as --sph must fail cleanly
-            p_dir = subprocess.run([str(cpu_bin), "--sph", td, "--wav", str(zero_wav)], capture_output=True, text=True)
-            self.assertNotEqual(p_dir.returncode, 0)
-
-            # 2) Out-of-bounds --threads / --max-tokens / bad --lang must fail cleanly
-            for bad_args in (
-                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--threads", "999"],
-                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--max-tokens", "0"],
-                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--max-tokens", "999"],
-                ["--sph", str(zero_wav), "--wav", str(zero_wav), "--lang", "klingon"],
-            ):
-                p_bad = subprocess.run([str(cpu_bin), *bad_args], capture_output=True, text=True)
-                self.assertNotEqual(p_bad.returncode, 0)
-
-            # 3) Deeply nested JSON (>64 levels) in SPH3 header must fail without stack overflow
-            deep_json = ("{" * 100 + "\"a\":1" + "}" * 100).encode("utf-8")
-            deep_sph = Path(td) / "deep.sph"
-            deep_sph.write_bytes(SPH3_MAGIC + struct.pack("<II", 3, len(deep_json)) + deep_json)
-            p_deep = subprocess.run([str(cpu_bin), "--sph", str(deep_sph), "--wav", str(zero_wav)], capture_output=True, text=True)
-            self.assertNotEqual(p_deep.returncode, 0)
-
-            # 4) Out-of-bounds architecture (n_audio_layer=999) must fail cleanly
-            import json as _json
-
-            bad_arch_hdr = _json.dumps({
-                "arch": {
-                    "n_audio_layer": 999, "n_text_layer": 32, "n_audio_state": 1280, "n_text_state": 1280,
-                    "n_audio_head": 20, "n_text_head": 20, "n_audio_ctx": 1500, "n_text_ctx": 448,
-                    "n_vocab": 51866, "n_mels": 128, "num_languages": 100,
-                },
-                "lut16": S63_LUT.tolist(),
-                "toc": [],
-            }).encode("utf-8")
-            bad_arch_sph = Path(td) / "bad_arch.sph"
-            bad_arch_sph.write_bytes(SPH3_MAGIC + struct.pack("<II", 3, len(bad_arch_hdr)) + bad_arch_hdr)
-            p_arch = subprocess.run([str(cpu_bin), "--sph", str(bad_arch_sph), "--wav", str(zero_wav)], capture_output=True, text=True)
-            self.assertNotEqual(p_arch.returncode, 0)
 
 
 class TestVadModule(unittest.TestCase):

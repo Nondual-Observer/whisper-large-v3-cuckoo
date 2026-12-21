@@ -262,8 +262,10 @@ def evaluate_rows(
 def main() -> None:
     ap = argparse.ArgumentParser(description="Reproducible Open ASR Leaderboard / FLEURS evaluator for Whisper-Large-v3 Cuckoo")
     ap.add_argument("--sph", default=None, help="Path to whisper_large_v3_cuckoo.sph")
-    ap.add_argument("--backend", default="auto", choices=["auto", "mlx", "cuda", "cuda_triton"])
-    ap.add_argument("--device", default=None)
+    ap.add_argument("--backend", default="auto", choices=["auto", "metal", "cuda", "cpu"])
+    ap.add_argument("--threads", "-t", type=int, default=0)
+    ap.add_argument("--lib-path", default=None)
+    ap.add_argument("--asr-bin", default=None)
     ap.add_argument("--dataset-repo", default="hf-audio/open-asr-leaderboard")
     ap.add_argument("--dataset", default=None, help="Dataset config (e.g. librispeech, earnings22, voxpopuli, ami_cleaned)")
     ap.add_argument("--split", default="test")
@@ -274,7 +276,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("eval_results"))
     args = ap.parse_args()
 
-    model = load_whisper(args.sph, backend=args.backend, device=args.device)
+    model = load_whisper(
+        args.sph,
+        backend=args.backend,
+        threads=args.threads,
+        lib_path=args.lib_path,
+        asr_bin=args.asr_bin,
+    )
     if args.dataset:
         from datasets import Audio, load_dataset
         ds = load_dataset(args.dataset_repo, args.dataset, split=args.split).cast_column("audio", Audio(decode=False))
