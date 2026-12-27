@@ -60,8 +60,8 @@
     },
     "cuda": {
       "filename": "cuckoo-engine-bin-linux-x86_64-cuda.tar.gz",
-      "bytes": 33091219,
-      "sha256": "ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb",
+      "bytes": 32997376,
+      "sha256": "2220fb050e466f4ebfc1214799458daa9bd6b4a80b94d1af9d469e744f17c416",
       "cuda_toolkit": "13.0.88_static",
       "sm_targets": [
         "sm_75",
@@ -70,17 +70,21 @@
         "sm_89",
         "sm_90"
       ],
-      "libcudart_needed": false
+      "libcudart_needed": false,
+      "glibc_min": "2.35",
+      "hotfix": "D-31h_no_pre_cpuid_evex_vex"
     },
     "cpu": {
       "filename": "cuckoo-engine-bin-linux-x86_64-cpu.tar.gz",
-      "bytes": 1555174,
-      "sha256": "219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d",
+      "bytes": 1464237,
+      "sha256": "0e974ac60074b827dae73b6e7e0115cc5221338a75bab0af5b44dcb20c2757bb",
       "isa": [
         "AVX-512",
         "AVX2",
         "scalar"
-      ]
+      ],
+      "glibc_min": "2.35",
+      "hotfix": "D-31h_no_pre_cpuid_evex_vex"
     }
   }
 }
