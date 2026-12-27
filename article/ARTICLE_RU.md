@@ -1,7 +1,7 @@
-# Whisper-Large-v3 Cuckoo: 4-битная сборка для GPU и чистого CPU
+# Whisper-Large-v3 Cuckoo 4-8-8 (5.0 bpw): сферическая сборка для GPU и чистого CPU
 
 **Автор:** И. М. Жук ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388))  
-**Дата публикации:** 11 декабря 2026 г.  
+**Дата публикации:** 11 декабря 2026 г. (обновлено 27 декабря 2026 г. под Cuckoo Runtime v0.2.3)  
 **Документ:** Основная статья релиза Whisper-Large-v3 Cuckoo (схема сжатия, полные тесты распознавания речи на 22 052 записях, память и скорость на GPU и CPU)  
 **Спецификация формата:** [SPH_V30_WHISPER_SPEC.md](../docs/SPH_V30_WHISPER_SPEC.md) · **English Version:** [ARTICLE_EN.md](ARTICLE_EN.md)  
 **Репозитории и DOI:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) · [Zenodo DOI: 10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
@@ -22,8 +22,8 @@
   (mlx-whisper FP16 в Apple Silicon, PyTorch FP16 и whisper.cpp F16 в CUDA, whisper.cpp F16 на CPU x86);
 - **4-bit:** стандартное 4-битное сжатие
   (mlx-whisper 4-bit в Apple Silicon, NF4 и whisper.cpp Q4_0 в CUDA, whisper.cpp Q4_0 на CPU x86);
-- **Cuckoo (SPH 4-bit):** сферическая 4-битная сборка в едином файле `.sph`
-  (MLX Metal в Apple Silicon, Python Triton и нативный движок CUDA C++17 в CUDA, C++17 на CPU x86).
+- **Cuckoo 4-8-8 (5.0 bpw):** сферическая сборка в едином файле `.sph` с честной битностью 5,02 bpw
+  (единый Cuckoo Runtime v0.2.3 для одиночных клипов на Metal, CUDA и CPU; отдельный пакетный CUDA C++17 v1.4.0-pre для сплитов Open ASR; перенос мультиклипового батчинга B = 128 – 256 в единый `cuckoo-runtime` запланирован на следующий релиз).
 
 **Краткие итоги проверки:**
 

@@ -273,15 +273,19 @@ class CuckooWhisper:
         lib_path: str | Path | None = None,
         asr_bin: str | Path | None = None,
         unload_encoder: bool = False,
-        cpu_fast_q8: bool = False,
+        cpu_fast_q8: bool = True,
+        compute: str = "turbo",
     ) -> None:
+        if compute not in ("turbo", "strict_fp32"):
+            raise ValueError(f"Unsupported compute mode {compute!r} (expected 'turbo' or 'strict_fp32')")
         self.sph_path = Path(sph_path).resolve()
         if not self.sph_path.is_file():
             raise FileNotFoundError(f"SPH3 file not found: {self.sph_path}")
         self.backend = _normalize_backend_name(backend)
         self.threads = max(0, min(256, int(threads)))
         self.unload_encoder = bool(unload_encoder)
-        self.cpu_fast_q8 = bool(cpu_fast_q8)
+        self.compute = compute
+        self.cpu_fast_q8 = False if compute == "strict_fp32" else bool(cpu_fast_q8)
         self._model: sdk.CuckooModel | None = None
         self._session: sdk.CuckooSession | None = None
         self._asr_bin: Path | None = None
@@ -296,6 +300,8 @@ class CuckooWhisper:
                     self._session = self._model.create_session(
                         backend=self.backend,
                         threads=self.threads,
+                        compute=self.compute,
+                        cpu_fast_q8=self.cpu_fast_q8,
                     )
                     pol_name = self._session.policy.backend_name.decode("utf-8", errors="replace").strip()
                     self.active_backend = pol_name or self.backend
@@ -355,12 +361,13 @@ class CuckooWhisper:
             ]
             if self.threads > 0:
                 cmd += ["--threads", str(self.threads)]
-            if pi0:
-                cmd.append("--whisper-active-frames")
+            if self.compute == "strict_fp32":
+                cmd.append("--strict-fp32")
+            else:
+                cmd += ["--pi0", "full" if pi0 else "off"]
+                cmd.append("--cpu-fast-q8" if cpu_fast_q8 else "--cpu-strict-f32")
             if unload_encoder:
                 cmd.append("--unload-encoder")
-            if cpu_fast_q8:
-                cmd.append("--cpu-fast-q8")
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
             )
@@ -389,17 +396,16 @@ class CuckooWhisper:
         cpu_fast_q8: bool,
     ) -> dict[str, Any]:
         if self._session is not None:
-            flags = 0
-            if pi0:
-                flags |= sdk.SPH_V14_ASR_OPT_WHISPER_ACTIVE_FRAMES
-            if cpu_fast_q8:
-                flags |= sdk.SPH_V14_ASR_OPT_CPU_FAST_Q8
+            eff_q8 = False if self.compute == "strict_fp32" else bool(cpu_fast_q8)
+            eff_pi0 = "off" if (not pi0 or self.compute == "strict_fp32") else "full"
             res = self._session.transcribe_pcm(
                 _pcm_to_f32_array(chunk),
                 prompt_ids=prompt_ids,
                 unload_encoder=unload_encoder,
                 max_tokens=int(max_tok),
-                flags=flags,
+                compute=self.compute,
+                cpu_fast_q8=eff_q8,
+                pi0=eff_pi0,
             )
             return {
                 "text": res.text.strip(),
@@ -529,7 +535,8 @@ def load_whisper(
     lib_path: str | Path | None = None,
     asr_bin: str | Path | None = None,
     unload_encoder: bool = False,
-    cpu_fast_q8: bool = False,
+    cpu_fast_q8: bool = True,
+    compute: str = "turbo",
 ) -> CuckooWhisper:
     """Load Whisper-Large-v3 Cuckoo via the unified `cuckoo-engine` Binary SDK."""
     sph = resolve_sph_path(str(sph_path) if sph_path is not None else None)
@@ -542,6 +549,7 @@ def load_whisper(
         asr_bin=asr_bin,
         unload_encoder=unload_encoder,
         cpu_fast_q8=cpu_fast_q8,
+        compute=compute,
     )
 
 
@@ -590,8 +598,10 @@ def main() -> None:
     ap.add_argument("--audio", default=None, help="Input audio file path")
     ap.add_argument("--lang", default="auto", help="Language ('auto', 'en', 'ru', ...) or full name ('russian')")
     ap.add_argument("--task", default="transcribe", choices=["transcribe", "translate"])
-    ap.add_argument("--no-pi0", action="store_true", help="Disable encoder active-frame elision (Pi_0)")
-    ap.add_argument("--cpu-fast-q8", action="store_true", help="Enable anchor-safe CPU FAST_Q8 quantization")
+    ap.add_argument("--no-pi0", action="store_true", help="Disable full Whisper Pi_0 active-window elision")
+    ap.add_argument("--strict-fp32", action="store_true", help="Force 0-ULP FP32 conformance mode (disables Turbo FP16, swizzle, CPU FAST_Q8, Pi_0)")
+    ap.add_argument("--cpu-fast-q8", action="store_true", help="Enable anchor-safe CPU FAST_Q8 quantization (default: on in turbo mode)")
+    ap.add_argument("--cpu-strict-f32", action="store_true", help="Disable CPU FAST_Q8 quantization while keeping GPU turbo kernels")
     ap.add_argument("--unload-encoder", action="store_true", help="Unload encoder weights immediately after encode")
     ap.add_argument("--vad", choices=["off", "auto", "energy", "silero"], default="off", help="Voice activity detection filter (default: off)")
     ap.add_argument("--max-tokens", type=int, default=224, help="Max decoded tokens per 30s window (1..448)")
@@ -621,6 +631,8 @@ def main() -> None:
     if not audio_in:
         ap.error("Provide an audio file (e.g. `python3 run_whisper.py audio.wav` or `--audio audio.wav`)")
 
+    compute_mode = "strict_fp32" if args.strict_fp32 else "turbo"
+    eff_cpu_q8 = False if (args.strict_fp32 or args.cpu_strict_f32) else True
     with load_whisper(
         args.sph,
         backend=args.backend,
@@ -628,7 +640,8 @@ def main() -> None:
         lib_path=args.lib_path,
         asr_bin=args.asr_bin,
         unload_encoder=args.unload_encoder,
-        cpu_fast_q8=args.cpu_fast_q8,
+        cpu_fast_q8=eff_cpu_q8,
+        compute=compute_mode,
     ) as model:
         res = transcribe_with_vad(
             model,

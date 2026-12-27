@@ -1,7 +1,7 @@
-# Whisper-Large-v3 Cuckoo: Single-File 4-Bit Build for GPU and Pure CPU
+# Whisper-Large-v3 Cuckoo 4-8-8 (5.0 bpw): Single-File Spherical Build for GPU and Pure CPU
 
 **Author:** Igor M. Zhuk ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388))  
-**Release Date:** December 11, 2026  
+**Release Date:** December 11, 2026 (Updated December 27, 2026 for Cuckoo Runtime v0.2.3)  
 **Document:** Main Whisper-Large-v3 Cuckoo release article (compression design, full 22,052-clip ASR benchmarks, memory and speed across GPU and CPU)  
 **Format Specification:** [SPH_V30_WHISPER_SPEC.md](../docs/SPH_V30_WHISPER_SPEC.md) · **Русская версия:** [ARTICLE_RU.md](ARTICLE_RU.md)  
 **Repositories & DOI:** [GitHub: Nondual-Observer/whisper-large-v3-cuckoo](https://github.com/Nondual-Observer/whisper-large-v3-cuckoo) · [Hugging Face: Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) · [Zenodo DOI: 10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
@@ -22,8 +22,8 @@ We evaluated three assemblies across three hardware environments: Apple Silicon 
   (mlx-whisper FP16 on Apple Silicon, PyTorch FP16 and whisper.cpp F16 on CUDA, whisper.cpp F16 on CPU x86);
 - **4-bit:** standard 4-bit quantization
   (mlx-whisper 4-bit on Apple Silicon, NF4 and whisper.cpp Q4_0 on CUDA, whisper.cpp Q4_0 on CPU x86);
-- **Cuckoo (SPH 4-bit):** spherical 4-bit assembly in a single `.sph` file
-  (MLX Metal on Apple Silicon, Python Triton and native CUDA C++17 on CUDA, C++17 on CPU x86).
+- **Cuckoo 4-8-8 (5.0 bpw):** spherical assembly in a single `.sph` file at 5.02 bpw total
+  (unified Cuckoo Runtime v0.2.3 for single-clip Metal, CUDA, and CPU; standalone batched CUDA C++17 v1.4.0-pre for Open ASR sweeps; multi-clip GPU batching B = 128 – 256 is being ported into unified `cuckoo-runtime` for the next release).
 
 **Summary of Verified Results:**
 

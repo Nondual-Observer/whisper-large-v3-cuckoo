@@ -416,6 +416,16 @@ sph_status_t sph_gpu_decode_reader_tensor_f32(
 #define SPH_GPU_QGEMM_FLAG_SKIP_TRANSFORM (1U << 0) /* x_buf already rotated by FWHT-64 */
 #define SPH_GPU_QGEMM_FLAG_ACCUMULATE     (1U << 1) /* y += W * x (fused residual add) */
 #define SPH_GPU_QGEMM_FLAG_SWIZZLED_QX    (1U << 2) /* ephemeral intra-session swizzled Q5/Q6 */
+#define SPH_GPU_QGEMM_FLAG_TURBO_FP16     (1U << 3) /* opt-in FP16 MMA / Tensor Core (FP32 accum) */
+#define SPH_GPU_QGEMM_FLAG_SWIZZLED_U4I8  (1U << 4) /* ephemeral intra-session swizzled U4_LUT16 / I8_SYM */
+
+/* Internal v19 (`v2.0-turbo`) GPU capability bitflags */
+#define SPH_GPU_V19_CAP_NONE              0U
+#define SPH_GPU_V19_CAP_TURBO_FP16        (1U << 0)
+#define SPH_GPU_V19_CAP_ASR_SPLITKV       (1U << 1)
+#define SPH_GPU_V19_CAP_ASR_SELECT_TOK    (1U << 2)
+#define SPH_GPU_V19_CAP_U4I8_SWIZZLE      (1U << 3)
+#define SPH_GPU_V19_CAP_COHERE_SUBSAMPLER (1U << 4)
 
 /* Flags for `swiglu_f32` */
 #define SPH_GPU_SWIGLU_FLAG_NONE          0U

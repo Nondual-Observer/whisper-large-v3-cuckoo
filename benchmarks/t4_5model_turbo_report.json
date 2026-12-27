@@ -1,0 +1,873 @@
+{
+  "gpu_name": "Tesla T4",
+  "engine_commit": "f402881",
+  "cuda_sdk_sha256": "8af32950e2394b78fa83e21e3791ad9ed04716cd4ac38fedbf77e31cb8285a5d",
+  "cuda_sdk_bytes": 12010462,
+  "cpu_sdk_sha256": "7eff54250523f5779601b5bbb2734e58304fd623f8daad697e2e7655788ce8c3",
+  "cpu_sdk_bytes": 1279273,
+  "asr": {
+    "whisper_large_v3": {
+      "short_4.17s": {
+        "v1.2 STRICT_F32 (full 30s)": {
+          "total_ms": 3169.68,
+          "enc_ms": 2951.15,
+          "dec_ms": 232.97,
+          "rtfx": 1.32,
+          "num_tokens": 18,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 (full 30s)": {
+          "total_ms": 2615.78,
+          "enc_ms": 2409.69,
+          "dec_ms": 206.05,
+          "rtfx": 1.59,
+          "num_tokens": 18,
+          "parity": "EXACT_IDS"
+        },
+        "v2.0 TURBO_FP16 + Pi_0 FULL": {
+          "total_ms": 399.08,
+          "enc_ms": 227.21,
+          "dec_ms": 180.96,
+          "rtfx": 10.45,
+          "num_tokens": 18,
+          "parity": "DIFF(18 vs 18)"
+        }
+      },
+      "long_25.05s": {
+        "v1.2 STRICT_F32 (full 30s)": {
+          "total_ms": 6596.82,
+          "enc_ms": 3125.0,
+          "dec_ms": 3507.02,
+          "rtfx": 3.8,
+          "num_tokens": 256,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 (full 30s)": {
+          "total_ms": 5430.44,
+          "enc_ms": 2470.03,
+          "dec_ms": 3055.18,
+          "rtfx": 4.61,
+          "num_tokens": 256,
+          "parity": "EXACT_IDS"
+        },
+        "v2.0 TURBO_FP16 + Pi_0 FULL": {
+          "total_ms": 5574.13,
+          "enc_ms": 2508.07,
+          "dec_ms": 3120.58,
+          "rtfx": 4.49,
+          "num_tokens": 256,
+          "parity": "EXACT_IDS"
+        }
+      },
+      "oob_cli_short_json": {
+        "arch": "whisper_asr",
+        "asr_family": 2,
+        "head_kind": 1,
+        "text": "The train arrives at the central station at 9 o'clock tomorrow morning.",
+        "num_tokens": 18,
+        "enc_frames": 417,
+        "padded_frames_elided": 0,
+        "truncated": 0,
+        "encoder_unloaded": 0,
+        "gpu_encoder_active": 1,
+        "gpu_decoder_active": 1,
+        "audio_duration_sec": 4.17,
+        "encode_ms": 339.589,
+        "decode_ms": 189.549,
+        "elapsed_ms": 529.137,
+        "rtf": 0.126891,
+        "rtfx": 7.881,
+        "frame_shift_ms": 20.0,
+        "tokens": [
+          {
+            "id": 50259,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.017467,
+            "confidence": 0.982685
+          },
+          {
+            "id": 50360,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-05,
+            "confidence": 0.99999
+          },
+          {
+            "id": 50364,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.609632,
+            "confidence": 0.543551
+          },
+          {
+            "id": 440,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.048473,
+            "confidence": 0.952683
+          },
+          {
+            "id": 3847,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.002954,
+            "confidence": 0.99705
+          },
+          {
+            "id": 20116,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.003829,
+            "confidence": 0.996178
+          },
+          {
+            "id": 412,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.000884,
+            "confidence": 0.999116
+          },
+          {
+            "id": 264,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.029135,
+            "confidence": 0.971285
+          },
+          {
+            "id": 5777,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.680109,
+            "confidence": 0.506562
+          },
+          {
+            "id": 5214,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.001653,
+            "confidence": 0.998349
+          },
+          {
+            "id": 412,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.004609,
+            "confidence": 0.995402
+          },
+          {
+            "id": 1722,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.261409,
+            "confidence": 0.769966
+          },
+          {
+            "id": 277,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.113042,
+            "confidence": 0.893113
+          },
+          {
+            "id": 6,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.002208,
+            "confidence": 0.997795
+          },
+          {
+            "id": 9023,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.001005,
+            "confidence": 0.998996
+          },
+          {
+            "id": 4153,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.001932,
+            "confidence": 0.99807
+          },
+          {
+            "id": 2446,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.002388,
+            "confidence": 0.997615
+          },
+          {
+            "id": 13,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.017454,
+            "confidence": 0.982697
+          }
+        ]
+      }
+    },
+    "cohere_nano": {
+      "short_4.17s": {
+        "v1.2 STRICT_F32": {
+          "total_ms": 292.82,
+          "enc_ms": 287.53,
+          "dec_ms": 5.25,
+          "rtfx": 14.24,
+          "num_tokens": 2,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 + SWZ4": {
+          "total_ms": 53.16,
+          "enc_ms": 50.11,
+          "dec_ms": 5.71,
+          "rtfx": 78.44,
+          "num_tokens": 2,
+          "parity": "EXACT_IDS"
+        }
+      },
+      "long_25.05s": {
+        "v1.2 STRICT_F32": {
+          "total_ms": 1125.51,
+          "enc_ms": 1179.14,
+          "dec_ms": 57.07,
+          "rtfx": 22.26,
+          "num_tokens": 36,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 + SWZ4": {
+          "total_ms": 259.96,
+          "enc_ms": 198.16,
+          "dec_ms": 61.76,
+          "rtfx": 96.36,
+          "num_tokens": 36,
+          "parity": "EXACT_IDS"
+        }
+      },
+      "oob_cli_short_json": {
+        "arch": "cohere_asr",
+        "asr_family": 1,
+        "head_kind": 1,
+        "text": "The train arrives at the central station at 9 o'clock tomorrow morning.",
+        "num_tokens": 16,
+        "enc_frames": 53,
+        "padded_frames_elided": 0,
+        "truncated": 0,
+        "encoder_unloaded": 0,
+        "gpu_encoder_active": 1,
+        "gpu_decoder_active": 1,
+        "audio_duration_sec": 4.17,
+        "encode_ms": 34.288,
+        "decode_ms": 23.815,
+        "elapsed_ms": 58.103,
+        "rtf": 0.013934,
+        "rtfx": 71.769,
+        "frame_shift_ms": 80.0,
+        "tokens": [
+          {
+            "id": 749,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.000713,
+            "confidence": 0.999288
+          },
+          {
+            "id": 5599,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 3009,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -6e-06,
+            "confidence": 0.999994
+          },
+          {
+            "id": 1483,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 677,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 527,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 5755,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.146444,
+            "confidence": 0.863774
+          },
+          {
+            "id": 7554,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -3.1e-05,
+            "confidence": 0.999969
+          },
+          {
+            "id": 677,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 2191,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.005388,
+            "confidence": 0.994626
+          },
+          {
+            "id": 528,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 13789,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 10500,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 9416,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 3544,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 13785,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -9.7e-05,
+            "confidence": 0.999903
+          }
+        ]
+      }
+    },
+    "cohere_2b": {
+      "short_4.17s": {
+        "v1.2 STRICT_F32": {
+          "total_ms": 400.96,
+          "enc_ms": 366.01,
+          "dec_ms": 44.21,
+          "rtfx": 10.4,
+          "num_tokens": 18,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 + SWZ4": {
+          "total_ms": 136.66,
+          "enc_ms": 99.85,
+          "dec_ms": 36.77,
+          "rtfx": 30.51,
+          "num_tokens": 18,
+          "parity": "EXACT_IDS"
+        }
+      },
+      "long_25.05s": {
+        "v1.2 STRICT_F32": {
+          "total_ms": 2544.3,
+          "enc_ms": 1911.63,
+          "dec_ms": 669.77,
+          "rtfx": 9.85,
+          "num_tokens": 256,
+          "parity": "REF"
+        },
+        "v2.0 TURBO_FP16 + SWZ4": {
+          "total_ms": 998.64,
+          "enc_ms": 452.78,
+          "dec_ms": 565.15,
+          "rtfx": 25.08,
+          "num_tokens": 256,
+          "parity": "EXACT_IDS"
+        }
+      },
+      "oob_cli_short_json": {
+        "arch": "cohere_asr",
+        "asr_family": 1,
+        "head_kind": 1,
+        "text": "The train arrives at the central station at 9 o'clock tomorrow morning.",
+        "num_tokens": 16,
+        "enc_frames": 53,
+        "padded_frames_elided": 0,
+        "truncated": 0,
+        "encoder_unloaded": 0,
+        "gpu_encoder_active": 1,
+        "gpu_decoder_active": 1,
+        "audio_duration_sec": 4.17,
+        "encode_ms": 182.379,
+        "decode_ms": 74.384,
+        "elapsed_ms": 256.763,
+        "rtf": 0.061574,
+        "rtfx": 16.241,
+        "frame_shift_ms": 80.0,
+        "tokens": [
+          {
+            "id": 749,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.005646,
+            "confidence": 0.99437
+          },
+          {
+            "id": 5599,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 3009,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 1483,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 677,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 527,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -7e-06,
+            "confidence": 0.999993
+          },
+          {
+            "id": 5755,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.05311,
+            "confidence": 0.948276
+          },
+          {
+            "id": 7554,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -3e-06,
+            "confidence": 0.999997
+          },
+          {
+            "id": 677,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 2191,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.00083,
+            "confidence": 0.99917
+          },
+          {
+            "id": 528,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -1e-06,
+            "confidence": 0.999999
+          },
+          {
+            "id": 13789,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 10500,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 9416,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 3544,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -0.0,
+            "confidence": 1.0
+          },
+          {
+            "id": 13785,
+            "frame_idx": 0,
+            "duration_frames": 0,
+            "start_ms": 0.0,
+            "duration_ms": 0.0,
+            "log_prob": -4.4e-05,
+            "confidence": 0.999956
+          }
+        ]
+      }
+    }
+  },
+  "llm": {
+    "qwen35_4b_v2": {
+      "v1.2 STRICT_F32 M=1 (raw)": {
+        "prefill512_tok_s": 63.8,
+        "decode_tok_s": 15.91,
+        "comm_per_step": 1.0,
+        "cuda_graph_active": 1,
+        "swizzle_active": 0,
+        "weights_vram_gib": 2.305,
+        "total_vram_gib": 2.644,
+        "parity": "REF"
+      },
+      "v2.0 TURBO_FP16 M=1 (SWZ4+Graph)": {
+        "prefill512_tok_s": 913.5,
+        "decode_tok_s": 41.33,
+        "comm_per_step": 1.0,
+        "cuda_graph_active": 1,
+        "swizzle_active": 1,
+        "weights_vram_gib": 2.305,
+        "total_vram_gib": 2.644,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO_FP16 + MTP K=1": {
+        "prefill512_tok_s": 840.0,
+        "decode_tok_s": 49.49,
+        "comm_per_step": 1.76,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 2.305,
+        "total_vram_gib": 2.646,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO_FP16 + MTP K=2 (OOB)": {
+        "prefill512_tok_s": 856.1,
+        "decode_tok_s": 44.51,
+        "comm_per_step": 1.98,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 2.305,
+        "total_vram_gib": 2.65,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO + HOST_EMBED + MTP K=2": {
+        "prefill512_tok_s": 859.2,
+        "decode_tok_s": 44.64,
+        "comm_per_step": 1.98,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 2.305,
+        "total_vram_gib": 2.65,
+        "parity": "EXACT_128/128"
+      },
+      "oob_cli_json": {
+        "arch": "qwen35_hybrid",
+        "backend": "cuda",
+        "mode": "no_think",
+        "passport_profile": "no_think_default",
+        "passport_source": "Qwen/Qwen3.5-4B",
+        "passport_max_new_tokens": 32768,
+        "passport_override": 1,
+        "kv_codec": "fp16",
+        "prompt_tokens": 27,
+        "gen_tokens": 13,
+        "finish_reason": "stop",
+        "max_new_tokens": 32,
+        "do_sample": 1,
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "presence_penalty": 1.5,
+        "repetition_penalty": 1.0,
+        "penalty_last_n": 64,
+        "mtp_enabled": true,
+        "mtp_resident_on_gpu": 1,
+        "mtp_accepted": 8,
+        "mtp_drafted": 10,
+        "spec_accepted": 13,
+        "spec_drafted": 10,
+        "draft_steps": 5,
+        "tau": 2.6,
+        "guard_mode": "active",
+        "guard_triggers": 0,
+        "prefill_ms": 100.863,
+        "decode_ms": 218.539,
+        "wall_s": 0.319405,
+        "prefill_tok_s": 267.69,
+        "decode_tok_s": 54.91,
+        "vram_bytes": 2697429636,
+        "ram_bytes": 10607104,
+        "text": "17 multiplied by 23 equals 391.",
+        "token_ids": [
+          16,
+          22,
+          53070,
+          539,
+          220,
+          17,
+          18,
+          16327,
+          220,
+          18,
+          24,
+          16,
+          13
+        ]
+      }
+    },
+    "qwen35_9b_sgne_s4_v2": {
+      "v1.2 STRICT_F32 M=1 (raw)": {
+        "prefill512_tok_s": 34.4,
+        "decode_tok_s": 9.13,
+        "comm_per_step": 1.0,
+        "cuda_graph_active": 1,
+        "swizzle_active": 0,
+        "weights_vram_gib": 4.579,
+        "total_vram_gib": 4.955,
+        "parity": "REF"
+      },
+      "v2.0 TURBO_FP16 M=1 (SWZ4+Graph)": {
+        "prefill512_tok_s": 648.9,
+        "decode_tok_s": 25.76,
+        "comm_per_step": 1.0,
+        "cuda_graph_active": 1,
+        "swizzle_active": 1,
+        "weights_vram_gib": 4.579,
+        "total_vram_gib": 4.955,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO_FP16 + MTP K=1": {
+        "prefill512_tok_s": 600.9,
+        "decode_tok_s": 28.09,
+        "comm_per_step": 1.69,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 4.579,
+        "total_vram_gib": 4.958,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO_FP16 + MTP K=2 (OOB)": {
+        "prefill512_tok_s": 602.8,
+        "decode_tok_s": 26.91,
+        "comm_per_step": 2.08,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 4.579,
+        "total_vram_gib": 4.961,
+        "parity": "EXACT_128/128"
+      },
+      "v2.0 TURBO + HOST_EMBED + MTP K=2": {
+        "prefill512_tok_s": 602.8,
+        "decode_tok_s": 26.72,
+        "comm_per_step": 2.08,
+        "cuda_graph_active": 0,
+        "swizzle_active": 1,
+        "weights_vram_gib": 4.076,
+        "total_vram_gib": 4.458,
+        "parity": "EXACT_128/128"
+      },
+      "oob_cli_json": {
+        "arch": "qwen35_hybrid",
+        "backend": "cuda",
+        "mode": "no_think",
+        "passport_profile": "no_think_default",
+        "passport_source": "Qwen/Qwen3.5-9B",
+        "passport_max_new_tokens": 32768,
+        "passport_override": 1,
+        "kv_codec": "fp16",
+        "prompt_tokens": 27,
+        "gen_tokens": 16,
+        "finish_reason": "stop",
+        "max_new_tokens": 32,
+        "do_sample": 1,
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "presence_penalty": 1.5,
+        "repetition_penalty": 1.0,
+        "penalty_last_n": 0,
+        "mtp_enabled": true,
+        "mtp_resident_on_gpu": 1,
+        "mtp_accepted": 11,
+        "mtp_drafted": 12,
+        "spec_accepted": 16,
+        "spec_drafted": 12,
+        "draft_steps": 6,
+        "tau": 2.6667,
+        "guard_mode": "active",
+        "guard_triggers": 0,
+        "prefill_ms": 285.653,
+        "decode_ms": 468.018,
+        "wall_s": 0.753675,
+        "prefill_tok_s": 94.52,
+        "decode_tok_s": 32.05,
+        "vram_bytes": 5205985924,
+        "ram_bytes": 11246080,
+        "text": "The product of 17 and 23 is 391.",
+        "token_ids": [
+          760,
+          1918,
+          314,
+          220,
+          16,
+          22,
+          321,
+          220,
+          17,
+          18,
+          369,
+          220,
+          18,
+          24,
+          16,
+          13
+        ]
+      }
+    }
+  }
+}

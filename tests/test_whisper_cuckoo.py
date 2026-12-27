@@ -137,7 +137,8 @@ class TestVariantBSDKAndPromptContract(unittest.TestCase):
         for name in req_headers:
             self.assertTrue((REPO / "include" / "sph" / name).is_file(), f"Missing frozen header: {name}")
         vals = sdk.verify_abi_constants_against_header(REPO / "include" / "sph" / "sph_format.h")
-        self.assertEqual(len(vals), len(sdk.SPH_STATUS_MAP))
+        expected_abi_count = len(sdk.SPH_STATUS_MAP) + sum(len(v) for v in getattr(sdk, "_ABI_EXTRA_CONSTANTS", {}).values())
+        self.assertEqual(len(vals), expected_abi_count)
         self.assertEqual(vals["SPH_ERR_UNSUPPORTED_FEATURE"], 6)
         sdk._verify_abi_struct_sizes()
 

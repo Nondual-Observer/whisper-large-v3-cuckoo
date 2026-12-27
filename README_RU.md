@@ -1,8 +1,8 @@
-# Whisper-Large-v3 Cuckoo (openai/whisper-large-v3, 0,90 ГБ)
+# Whisper-Large-v3 Cuckoo 4-8-8 (5.0 bpw · openai/whisper-large-v3, 0,90 ГБ)
 
-[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25117205.svg)](https://doi.org/10.5281/zenodo.25117205) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
+[![Cuckoo Runtime](https://img.shields.io/badge/Runtime-v0.2.3-blue.svg)](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Weights-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25117205.svg)](https://doi.org/10.5281/zenodo.25117205) [![License](https://img.shields.io/badge/License-Non--Commercial%20Research%20v1.0-orange.svg)](LICENSE)
 
-**[English README](README.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Веса на Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[Коллекция Cuckoo](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)** · **[Спецификация .sph](docs/SPH_V30_WHISPER_SPEC.md)** · **[Датасеты и лицензии](DATASETS_AND_LICENSES.md)**
+**[English README](README.md)** · **[Статья (RU)](article/ARTICLE_RU.md)** · **[Article (EN)](article/ARTICLE_EN.md)** · **[Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3)** · **[Веса на Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo)** · **[Коллекция Cuckoo](https://huggingface.co/collections/Nondual-Observer/dot-cuckoo-data-free-4-bit-models-6b1d06c171bfb89b06c3bdc4)** · **[Спецификация .sph](docs/SPH_V30_WHISPER_SPEC.md)** · **[Датасеты и лицензии](DATASETS_AND_LICENSES.md)**
 
 > **Автор:** И. М. Жук ([ORCID 0009-0003-1670-8388](https://orcid.org/0009-0003-1670-8388)) · **Базовая модель:** [openai/whisper-large-v3](https://huggingface.co/openai/whisper-large-v3) (Apache-2.0)  
 > **Веса:** [Hugging Face](https://huggingface.co/Nondual-Observer/Whisper-Large-v3-DOT-Cuckoo) (`whisper_large_v3_cuckoo.sph`) · **DOI релиза:** [10.5281/zenodo.25117205](https://doi.org/10.5281/zenodo.25117205)  
@@ -10,7 +10,7 @@
 > **Лицензия:** Cuckoo Non-Commercial Research License v1.0 ([LICENSE](LICENSE)). **No patent license is granted for commercial use.**  
 > **Патентные заявки РФ (ФИПС):** № 2026137954, № 2026137952, № 2026138012, № 2026138010, № 2026138007.
 
-Whisper-Large-v3 Cuckoo переводит полную модель распознавания речи openai/whisper-large-v3 (1,54 млрд параметров, 100 языков) в один автономный 4-битный файл без дообучения. Внутри контейнера `whisper_large_v3_cuckoo.sph` упакованы веса, нормы, мел-фильтры и словарь токенов, а исполнение идёт через готовый бинарный SDK Cuckoo (Apple Metal, NVIDIA CUDA и чистый CPU AVX2 / NEON) поверх замороженного C11 ABI (`include/sph/*.h`), консольного бинарника `cuckoo_asr` и Python ctypes-обёртки без внешних зависимостей (`python/cuckoo_engine.py`). Подробный разбор и полные протоколы приведены в [основной статье релиза](article/ARTICLE_RU.md).
+Whisper-Large-v3 Cuckoo переводит полную модель распознавания речи openai/whisper-large-v3 (1,54 млрд параметров, 100 языков) в единый автономный сферический контейнер (`whisper_large_v3_cuckoo.sph`, схема Cuckoo 4-8-8 с честной битностью 5,02 bpw) без дообучения. Внутри файла упакованы веса, нормы, мел-фильтры и словарь токенов, а исполнение идёт через единый [Cuckoo Runtime v0.2.3](https://github.com/Nondual-Observer/cuckoo-runtime/releases/tag/v0.2.3) (срез 6ccfdc6, C11 ABI v1.7 на 213 символов) через `include/sph/*.h`, `cuckoo_asr` и `python/cuckoo_engine.py`. Подробный разбор и полные протоколы приведены в [основной статье релиза](article/ARTICLE_RU.md).
 
 ![Спецификации моделей: 16-bit, 4-bit и Cuckoo](cards/card_whisper_cuckoo_01_specs_ru.png)
 
@@ -73,18 +73,19 @@ Whisper-Large-v3 Cuckoo переводит полную модель распо�
 | **Среднее по 8 сплитам** | **7,96%** | **21,3 – 27,9x (T4)** |
 | **Среднее по 9 сплитам** | **8,17%** | **21,3 – 29,6x (T4)** |
 
-*Нативный CUDA C++17 на NVIDIA Tesla T4 (1,22 – 1,29 ГБ видеопамяти; AMI-Cleaned на Apple M1 Max MLX), жадное декодирование (beam = 1) с официальной английской нормализацией Open ASR и 0% обрывов на 71 274 записях и 162,79 ч аудио (AMI 7 805 / 8,70 ч / 1 петля; GigaSpeech 18 757 / 35,14 ч / 8 петель; VoxPopuli 628 / 1,98 ч / 0 петель; Earnings-22 341 / 1,92 ч / 0 петель; SPGISpeech 39 341 / 100,00 ч / 14 петель; URGENT шум 1 000 / 1,92 ч / 0 петель; URGENT Clean 1 000 / 1,92 ч / 0 петель; Monsoon 2 102 / 5,62 ч / 4 петли; VoiceCodeBench 300 / 5,59 ч / 0 петель; всего 27 петель). Суммарный охват по всем 19 уникальным полным сплитам обеих таблиц составляет 85 521 запись (197,9 часа аудио) без единого обрыва.*
+*Скорость в едином движке Cuckoo Runtime v0.2.3 (одиночный клип): на NVIDIA Tesla T4 достигается 4,61x RT на полных 30 с (побитовый паритет к FP32 внутри `.sph`) и 10,45x RT на коротких клипах с отсечением тишины Pi_0, а на Apple M1 Max Metal скорость составляет 3,29x RT (`benchmarks/t4_5model_turbo_report.json`). Значения 21,3 – 29,6x RT на Tesla T4 в таблице Open ASR выше измерены на более раннем отдельном пакетном CUDA-движке (v1.4.0-pre, батч B = 128 – 256); перенос мультиклипового батчинга GPU для Whisper в единый `cuckoo-runtime` запланирован для следующего релиза.*
 
-## Контейнер весов и готовый бинарный SDK
+*Нативный отдельный CUDA C++17 на NVIDIA Tesla T4 (1,22 – 1,29 ГБ видеопамяти; AMI-Cleaned на Apple M1 Max MLX), жадное декодирование (beam = 1) с официальной английской нормализацией Open ASR и 0% обрывов на 71 274 записях и 162,79 ч аудио (AMI 7 805 / 8,70 ч / 1 петля; GigaSpeech 18 757 / 35,14 ч / 8 петель; VoxPopuli 628 / 1,98 ч / 0 петель; Earnings-22 341 / 1,92 ч / 0 петель; SPGISpeech 39 341 / 100,00 ч / 14 петель; URGENT шум 1 000 / 1,92 ч / 0 петель; URGENT Clean 1 000 / 1,92 ч / 0 петель; Monsoon 2 102 / 5,62 ч / 4 петли; VoiceCodeBench 300 / 5,59 ч / 0 петель; всего 27 петель). Суммарный охват по всем 19 уникальным полным сплитам обеих таблиц составляет 85 521 запись (197,9 часа аудио) без единого обрыва.*
+
+## Контейнер весов и готовый бинарный SDK (Cuckoo Runtime v0.2.3)
 
 | Файл | Назначение | Точный размер | SHA-256 |
 | :--- | :--- | ---: | :--- |
-| `whisper_large_v3_cuckoo.sph` | Автономный 4-битный контейнер (мел-фильтры + словарь внутри) | 0,90 ГБ (967 932 186 байт) | `36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84` |
-| `config.json` | Метаданные Hugging Face и паспорт архитектуры | 0,9 КБ | см. `SHA256SUMS.txt` |
-| cuckoo-engine-bin-macos-arm64-metal.tar.gz | Готовый бинарный SDK для macOS Apple Silicon (Metal + NEON) | 1,22 МБ (1 218 144 байт) | `176a3002e3e075f685266c7f9b559d5900d337b3df22b239378ef6cb25021fcb` |
-| cuckoo-engine-bin-linux-x86_64-cuda.tar.gz | Готовый бинарный SDK для Linux x86_64 (NVIDIA CUDA + AVX2) | 8,35 МБ (8 352 848 байт) | `b34fdcbc53b25b6acc68acb7db515315c5f1f805ca9a46f73bb2d6982b62d486` |
-| cuckoo-engine-bin-linux-x86_64-cpu.tar.gz | Готовый бинарный SDK для Linux x86_64 (Чистый CPU AVX2) | 1,17 МБ (1 171 423 байт) | `aee308041b9266fab2791509e2771a25002aa7713bdfe4b12f62111c831c6127` |
-
+| `whisper_large_v3_cuckoo.sph` | Автономный контейнер Cuckoo 4-8-8 (5,02 bpw, мел-фильтры + словарь внутри) | 0,90 ГБ (967 932 186 байт) | `36574025771f91932db6085b11e58cce48bcecfe617a57d3357ae8cc6bde9d84` |
+| `config.json` | Метаданные Hugging Face и `quantization_passport` | 1,2 КБ | см. `SHA256SUMS.txt` |
+| [cuckoo-engine-bin-macos-arm64-metal.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-macos-arm64-metal.tar.gz) | Cuckoo Runtime v0.2.3 SDK macOS arm64 (Metal + NEON, C11 ABI v1.7) | 1,62 МБ (1 615 090 байт) | `5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400` |
+| [cuckoo-engine-bin-linux-x86_64-cuda.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cuda.tar.gz) | Cuckoo Runtime v0.2.3 SDK Linux x86_64 CUDA 13.0 static | 33,09 МБ (33 091 219 Б) | `ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb` |
+| [cuckoo-engine-bin-linux-x86_64-cpu.tar.gz](https://github.com/Nondual-Observer/cuckoo-runtime/releases/download/v0.2.3/cuckoo-engine-bin-linux-x86_64-cpu.tar.gz) | Cuckoo Runtime v0.2.3 SDK Linux x86_64 чистый CPU (AVX-512 VNNI / AVX2) | 1,56 МБ (1 555 174 Б) | `219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d` |
 ## Готовый бинарный SDK и быстрый старт
 
 - **Apple Silicon (Metal + NEON):** macOS с 8 – 16 ГБ ОЗУ, распакуйте архив cuckoo-engine-bin-macos-arm64-metal.tar.gz в папку репозитория либо укажите путь в переменной `CUCKOO_ENGINE_DIR`.
@@ -103,9 +104,9 @@ python3 verification/verify_repo_integrity.py
 python3 run_whisper.py --self-test
 python3 -O -m unittest discover -s tests -v
 
-# 3. Прямой запуск C++17 CLI без Python (16 кГц моно WAV)
+# 3. Прямой запуск C++17 CLI без Python (16 кГц моно WAV; режим turbo и полное усечение активного окна включены по умолчанию)
 "$CUCKOO_ENGINE_DIR/bin/cuckoo_asr" --model whisper_large_v3_cuckoo.sph \
-  --audio sample.wav --backend auto --whisper-active-frames --json
+  --audio sample.wav --json
 
 # 4. Python ctypes SDK без внешних зависимостей (python/cuckoo_engine.py)
 python3 -c '
@@ -130,7 +131,12 @@ curl -X POST http://127.0.0.1:8000/v1/audio/transcriptions \
 python3 eval.py --dataset librispeech --split test.other --sph whisper_large_v3_cuckoo.sph
 ```
 
-Флаг `--vad auto` отсекает длинную тишину и фоновый шум через Silero VAD (если установлен) либо встроенный спектральный детектор без внешних зависимостей, а `--no-pi0` включает расчёт полных 30 секунд на коротких клипах. HTTP-сервер работает со стандартным OpenAI Python SDK при указании адреса http://127.0.0.1:8000/v1.
+Флаг `--vad auto` отсекает длинную тишину и фоновый шум через Silero VAD (если установлен) либо встроенный спектральный детектор без внешних зависимостей. HTTP-сервер работает со стандартным OpenAI Python SDK при указании адреса http://127.0.0.1:8000/v1.
+
+- `--turbo` (`compute="turbo"`, **включён по умолчанию**): активирует матричные блоки GPU половинной точности с накоплением в FP32, переупаковку весов, быстрые целочисленные ядра CPU и полное усечение активного окна `--pi0 full` сразу из коробки.
+- `--no-pi0` (`--pi0 off` в `cuckoo_asr`): отключает усечение активного окна и считает полные 30 секунд.
+- `--strict-fp32` (`compute="strict_fp32"`): эталонный побитовый режим полной точности FP32 для верификации.
+- `--unload-encoder` и `--print-effective-config` (`s.effective_config()`): выгрузка кодировщика после аудиопрохода или вывод активных флагов в JSON.
 
 ## Содержимое репозитория
 

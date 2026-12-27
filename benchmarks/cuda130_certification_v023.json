@@ -1,0 +1,86 @@
+{
+  "release": "v0.2.3",
+  "commit": "6ccfdc681a31541c0ee778e9cc40b616df6f65b6",
+  "source_tree_sha256": "6596ee38e9b8cc67b3026b3ebab2afc60f5427da565bbb1fbebfa1ae897d9c64",
+  "abi_version": "v1.7",
+  "abi_exported_symbols": 213,
+  "abi_cpp_leaks": 0,
+  "abi_symbols_sha256": "4967c43ffa05132267f9275f46a732437a88576754e7acb0c2290334177b65f3",
+  "new_v17_symbols": [
+    "sph_loop_guard_escalation_v17_init",
+    "sph_loop_guard_get_escalation_v17",
+    "sph_runtime_llm_batch_damp_gdn_v17"
+  ],
+  "cuda_platform": {
+    "platform": "linux_x86_64_tesla_t4",
+    "gpu": "NVIDIA Tesla T4 (16 GB VRAM, sm_75, driver 580.82.07)",
+    "cuda_toolkit": "CUDA 13.0 static cudart (V13.0.88)",
+    "cuda_sm_arches": [
+      "sm_75",
+      "sm_80",
+      "sm_86",
+      "sm_89",
+      "sm_90"
+    ],
+    "compiler_warnings": 0,
+    "ptxas_spills_bytes": 0,
+    "dn_m1_256blk_regs": 32,
+    "wy_smem_bytes": [
+      31280,
+      28592,
+      32336
+    ],
+    "ctest_passed": 33,
+    "ctest_total": 33,
+    "d30_gates_passed": 8,
+    "d30_gates_total": 8,
+    "cuckoo_bench_passed": 27,
+    "cuckoo_bench_total": 27,
+    "cuckoo_bench_hot_allocs": 0,
+    "sanitizers": {
+      "memcheck_errors": 0,
+      "synccheck_errors": 0,
+      "initcheck_errors": 0,
+      "racecheck_groups_clean": "13/13 (0 errors, 0 warnings)"
+    }
+  },
+  "metal_platform": {
+    "platform": "macos_arm64_apple_m1_max",
+    "ctest_passed": 33,
+    "ctest_total": 33,
+    "abi_exported_symbols": 213,
+    "compiler_warnings": 0,
+    "d30_gate0_and_gate6": "PASS"
+  },
+  "artifacts": {
+    "metal": {
+      "filename": "cuckoo-engine-bin-macos-arm64-metal.tar.gz",
+      "bytes": 1615090,
+      "sha256": "5cfd204e72467f1a56599830b8bb758d53396dd0e04da5797a17b9f1b1df5400"
+    },
+    "cuda": {
+      "filename": "cuckoo-engine-bin-linux-x86_64-cuda.tar.gz",
+      "bytes": 33091219,
+      "sha256": "ff58e1546edfa3caf9c5599f3046673142eeca9ff9d5a326a7296403d05a10fb",
+      "cuda_toolkit": "13.0.88_static",
+      "sm_targets": [
+        "sm_75",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90"
+      ],
+      "libcudart_needed": false
+    },
+    "cpu": {
+      "filename": "cuckoo-engine-bin-linux-x86_64-cpu.tar.gz",
+      "bytes": 1555174,
+      "sha256": "219daf3da5f44d9e38ea21aa5b32717ea51c15d3e05191677ba797feb3582c7d",
+      "isa": [
+        "AVX-512",
+        "AVX2",
+        "scalar"
+      ]
+    }
+  }
+}

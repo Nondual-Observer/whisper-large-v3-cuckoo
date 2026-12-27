@@ -521,6 +521,9 @@ sph_status_t sph_loop_guard_observe_token(
 #define SPH_GPU_OPT_V12_ALLOW_SWIZZLE      (1U << 1) /* Enable ephemeral VRAM swizzle if supported */
 #define SPH_GPU_OPT_V12_DISABLE_CUDA_GRAPH (1U << 2) /* Bypass CUDA Graph capture even in FULL M=1 */
 #define SPH_GPU_OPT_V12_FORCE_SINGLE_BUF   (1U << 3) /* Disable 2x S_t ping-pong (pre-validated path) */
+#define SPH_GPU_OPT_V12_TURBO_FP16         (1U << 4) /* FP16 Tensor Core / Metal half8x8 + universal SWZ4 (FP32 accum & GDN state) */
+#define SPH_GPU_OPT_V12_HOST_EMBED_TABLE   (1U << 5) /* Keep embed_tokens on host RAM under FULL GPU layer offload (5-6 GiB VRAM 9B) */
+#define SPH_GPU_OPT_V12_AUTO_PREFER_GPU    (1U << 6) /* Resolve SPH_RUNTIME_BACKEND_AUTO to CUDA -> Metal -> CPU_SIMD */
 
 typedef struct sph_gpu_session_options_v12 {
     uint32_t struct_size;             /* Initialize to sizeof(sph_gpu_session_options_v12_t) */
@@ -610,8 +613,18 @@ sph_status_t sph_runtime_get_gpu_residency_v12(
 #define SPH_SPEC_OPT_V12B_NONE             0U
 #define SPH_SPEC_OPT_V12B_FORCE_MTP_CPU    (1U << 0) /* Keep MTP weights/KV on CPU even on FULL GPU */
 #define SPH_SPEC_OPT_V12B_MTP_GREEDY_DRAFT (1U << 1) /* Force argmax Dirac-delta MTP drafts at T > 0 */
-#define SPH_SPEC_OPT_V12B_VALID_MASK       (SPH_SPEC_OPT_V12B_FORCE_MTP_CPU | \
-                                            SPH_SPEC_OPT_V12B_MTP_GREEDY_DRAFT)
+#define SPH_SPEC_OPT_V12B_ADAPTIVE_DRAFT   (1U << 2) /* Throughput-guided adaptive draft depth K in [0..K_max] */
+#define SPH_SPEC_OPT_V12B_MTP_CAP_1        (1U << 3) /* Cap MTP draft depth K_mtp <= 1 while Sphota uses full max_draft_len */
+#define SPH_SPEC_OPT_V12B_MTP_CAP_2        (1U << 4) /* Cap MTP draft depth K_mtp <= 2 while Sphota uses full max_draft_len */
+#define SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N2 (1U << 5) /* Opt-in Edit-Copy: allow Sphota n=2..3 matches strictly inside prompt span */
+#define SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N3 (1U << 6) /* Opt-in Edit-Copy: allow Sphota n=3 matches strictly inside prompt span */
+#define SPH_SPEC_OPT_V12B_VALID_MASK       (SPH_SPEC_OPT_V12B_FORCE_MTP_CPU |    \
+                                            SPH_SPEC_OPT_V12B_MTP_GREEDY_DRAFT | \
+                                            SPH_SPEC_OPT_V12B_ADAPTIVE_DRAFT |   \
+                                            SPH_SPEC_OPT_V12B_MTP_CAP_1 |        \
+                                            SPH_SPEC_OPT_V12B_MTP_CAP_2 |        \
+                                            SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N2 | \
+                                            SPH_SPEC_OPT_V12B_SPHOTA_PROMPT_N3)
 
 /* Draft source identifiers (`draft_source`) */
 #define SPH_SPEC_SOURCE_NONE               0U
@@ -1110,15 +1123,19 @@ sph_status_t sph_runtime_get_moe_telemetry_v13(
 #define SPH_ASR_INFO_FLAG_USES_ROPE          (1U << 1)
 #define SPH_ASR_INFO_FLAG_BLANK_AS_PAD       (1U << 2)
 
-/* Decode option bitflags (`sph_asr_decode_options_v14_t.flags`, `D-23 [B-3]`, `D-27`) */
+/* Decode option bitflags (`sph_asr_decode_options_v14_t.flags`, `D-23 [B-3]`, `D-27`, `v2.0-turbo`) */
 #define SPH_V14_ASR_OPT_NONE                  0U
 #define SPH_V14_ASR_OPT_UNLOAD_ENCODER_AFTER  (1U << 0)
 /* Bit 1 (`0x02U`) permanently reserved/rejected (`D-23 [B-3]`, frozen `test_p5a_asr_gate`) */
-#define SPH_V14_ASR_OPT_WHISPER_ACTIVE_FRAMES (1U << 2) /* Explicit Whisper Pi_0 opt-in (default OFF) */
-#define SPH_V14_ASR_OPT_CPU_FAST_Q8           (1U << 3) /* Explicit anchor-safe CPU D-16 fast_q8_act (default OFF) */
+#define SPH_V14_ASR_OPT_WHISPER_ACTIVE_FRAMES (1U << 2) /* Explicit Whisper simple active-frames cutoff */
+#define SPH_V14_ASR_OPT_CPU_FAST_Q8           (1U << 3) /* Explicit anchor-safe CPU D-16 fast_q8_act */
+#define SPH_V14_ASR_OPT_WHISPER_PI0_FULL      (1U << 4) /* Full Whisper Pi_0 (active + 64 + top-96 tail + 48-group log-multiplicity) */
+#define SPH_V14_ASR_OPT_TURBO_FP16            (1U << 5) /* GPU FP16 Tensor Core / Metal half8x8 + Split-KV + GPU subsampler + GPU argmax */
 #define SPH_V14_ASR_OPT_VALID_MASK            (SPH_V14_ASR_OPT_UNLOAD_ENCODER_AFTER | \
                                                SPH_V14_ASR_OPT_WHISPER_ACTIVE_FRAMES | \
-                                               SPH_V14_ASR_OPT_CPU_FAST_Q8)
+                                               SPH_V14_ASR_OPT_CPU_FAST_Q8 | \
+                                               SPH_V14_ASR_OPT_WHISPER_PI0_FULL | \
+                                               SPH_V14_ASR_OPT_TURBO_FP16)
 
 /* Additive P5a (`v1.4a`) ASR model descriptor (`96 B`, strictly fixed-width, 0 hidden pad). */
 typedef struct sph_asr_model_info_v14 {
@@ -1283,6 +1300,57 @@ sph_status_t sph_runtime_asr_transcribe_v14(
     uint32_t                            out_tokens_cap,
     sph_asr_result_v14_t*               out_result,
     sph_error_t*                        out_err);
+
+/*
+ * Strictly additive multi-clip ASR batch transcription ABI (`v2.2-batch`).
+ * Zero edits to frozen `v1.0.1..v1.4a` structs or functions.
+ */
+#define SPH_ASR_BATCH_V14_ABI_VERSION    1U
+#define SPH_V14_ASR_BATCH_OPT_NONE       0U
+#define SPH_V14_ASR_BATCH_OPT_VALID_MASK 0U
+
+typedef struct sph_asr_batch_options_v14 {
+    uint32_t                     struct_size;    /* offset  0: == 72U */
+    uint32_t                     version;        /* offset  4: == 1U */
+    uint32_t                     enc_batch_size; /* offset  8: 0U = auto VRAM-aware */
+    uint32_t                     dec_batch_size; /* offset 12: 0U = auto VRAM-aware */
+    uint32_t                     flags;          /* offset 16: SPH_V14_ASR_BATCH_OPT_* */
+    uint32_t                     reserved0;      /* offset 20: MUST be 0U */
+    sph_asr_decode_options_v14_t decode_opts;    /* offset 24..71: 48 B */
+} sph_asr_batch_options_v14_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_asr_batch_options_v14_t, struct_size) == 0U,
+                  "sph_asr_batch_options_v14_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_asr_batch_options_v14_t, version) == 4U,
+                  "sph_asr_batch_options_v14_t.version must be at offset 4");
+SPH_STATIC_ASSERT(offsetof(sph_asr_batch_options_v14_t, decode_opts) == 24U,
+                  "sph_asr_batch_options_v14_t.decode_opts must be at offset 24");
+SPH_STATIC_ASSERT(sizeof(sph_asr_batch_options_v14_t) == 72U,
+                  "sph_asr_batch_options_v14_t must be 72 bytes");
+
+void sph_asr_batch_options_v14_init(sph_asr_batch_options_v14_t* opts);
+
+/*
+ * Batched multi-clip ASR transcription (`num_clips == 0U` is an immediate `SPH_OK` no-op).
+ *   - `pcm_ptrs[i]` / `num_samples_arr[i]` provide mono 16 kHz PCM for clip `i`.
+ *   - `prompt_ptrs` / `prompt_lens` are optional (`NULL` -> default per-family prompt).
+ *   - Clip `i` writes up to `per_clip_token_cap` emitted tokens at
+ *     `out_tokens_flat + (uint64_t)i * per_clip_token_cap` and populates `out_results[i]`.
+ *   - Uses packed variable-length GPU multi-clip batching on supported GPU ASR sessions,
+ *     and falls back cleanly to sequential `sph_runtime_asr_transcribe_v14` otherwise.
+ */
+sph_status_t sph_runtime_asr_transcribe_batch_v14(
+    sph_runtime_session_t*             session,
+    const float* const*                pcm_ptrs,
+    const uint64_t*                    num_samples_arr,
+    const uint32_t* const*             prompt_ptrs,
+    const uint32_t*                    prompt_lens,
+    uint32_t                           num_clips,
+    const sph_asr_batch_options_v14_t* batch_opts,
+    sph_asr_token_v14_t*               out_tokens_flat,
+    uint32_t                           per_clip_token_cap,
+    sph_asr_result_v14_t*              out_results,
+    sph_error_t*                       out_err);
 
 /* ========================================================================== */
 /* Phase P5b (`v1.4b`): First Mile Native Encoder, Continuous Embeddings &    */
@@ -1504,6 +1572,266 @@ sph_status_t sph_runtime_session_truncate_kv_v15(
     sph_runtime_session_t* session,
     uint32_t               target_pos,
     sph_error_t*           out_err);
+
+/* ========================================================================== */
+/* Phase v2.3 (`v1.6`): In-Process Continuous-Batching Multi-Slot GPU LLM     */
+/*                                                                            */
+/* Strictly additive fixed-width C11 ABI (`uint32_t`, `uint64_t`, `float`,    */
+/* pointers; zero `size_t`, `enum`, `bool`, `long`, or hidden padding under   */
+/* `-Wpadded`). Frozen `v1.0.1..v1.5` structs and functions remain untouched. */
+/* ========================================================================== */
+
+#define SPH_RUNTIME_V16_ABI_VERSION          1U
+#define SPH_LLM_BATCH_V16_MAX_TOPK           64U
+
+#define SPH_V16_LLM_BATCH_OPT_NONE           0U
+#define SPH_V16_LLM_BATCH_OPT_TURBO_FP16     (1U << 0)
+#define SPH_V16_LLM_BATCH_OPT_ALLOW_SWIZZLE  (1U << 1)
+#define SPH_V16_LLM_BATCH_OPT_HOST_EMBED     (1U << 2)
+#define SPH_V16_LLM_BATCH_OPT_VALID_MASK     (SPH_V16_LLM_BATCH_OPT_TURBO_FP16 | \
+                                              SPH_V16_LLM_BATCH_OPT_ALLOW_SWIZZLE | \
+                                              SPH_V16_LLM_BATCH_OPT_HOST_EMBED)
+
+typedef struct sph_llm_batch_pool sph_llm_batch_pool_t;
+
+/* Additive `v16` continuous-batching LLM pool config (`56 B`, 0 padding) */
+typedef struct sph_llm_batch_config_v16 {
+    uint32_t struct_size;       /* offset  0: == 56U */
+    uint32_t version;           /* offset  4: == 1U */
+    uint32_t max_seq;           /* offset  8: 0U = model default_max_seq */
+    uint32_t max_batch_slots;   /* offset 12: 0U = auto VRAM-aware B_cap */
+    uint32_t prefill_chunk;     /* offset 16: 0U = default 512U */
+    uint32_t penalty_window;    /* offset 20: 0U = off, UINT32_MAX = unbounded bitset, 1..4096 = sliding */
+    uint32_t backend_kind;      /* offset 24: SPH_RUNTIME_BACKEND_AUTO/CUDA/METAL */
+    uint32_t device_index;      /* offset 28: GPU device index (0U default) */
+    uint32_t flags;             /* offset 32: SPH_V16_LLM_BATCH_OPT_* */
+    uint32_t reserved0;         /* offset 36: MUST be 0U */
+    uint64_t vram_budget_bytes; /* offset 40: 0ULL = auto (free VRAM - headroom) */
+    uint64_t reserved1;         /* offset 48: MUST be 0ULL */
+} sph_llm_batch_config_v16_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_config_v16_t, struct_size) == 0U,
+                  "sph_llm_batch_config_v16_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_config_v16_t, version) == 4U,
+                  "sph_llm_batch_config_v16_t.version must be at offset 4");
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_config_v16_t, vram_budget_bytes) == 40U,
+                  "sph_llm_batch_config_v16_t.vram_budget_bytes must be at offset 40");
+SPH_STATIC_ASSERT(sizeof(sph_llm_batch_config_v16_t) == 56U,
+                  "sph_llm_batch_config_v16_t must be 56 bytes");
+
+/* Additive `v16` continuous-batching LLM pool telemetry (`48 B`, 0 padding) */
+typedef struct sph_llm_batch_info_v16 {
+    uint32_t struct_size;        /* offset  0: == 48U */
+    uint32_t version;            /* offset  4: == 1U */
+    uint32_t max_batch_slots;    /* offset  8: effective allocated B_cap */
+    uint32_t max_seq;            /* offset 12: effective max_seq per slot */
+    uint32_t prefill_chunk;      /* offset 16: effective prefill chunk */
+    uint32_t hidden_size;        /* offset 20: model hidden_size (for Loop Guard) */
+    uint32_t vocab_size;         /* offset 24: model vocab_size */
+    uint32_t swizzle_active;     /* offset 28: 1U if SWZ4 weights active */
+    uint64_t weights_vram_bytes; /* offset 32: resident weights VRAM */
+    uint64_t pool_vram_bytes;    /* offset 40: total pool VRAM (weights + slots + scratch) */
+} sph_llm_batch_info_v16_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_info_v16_t, struct_size) == 0U,
+                  "sph_llm_batch_info_v16_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_info_v16_t, weights_vram_bytes) == 32U,
+                  "sph_llm_batch_info_v16_t.weights_vram_bytes must be at offset 32");
+SPH_STATIC_ASSERT(sizeof(sph_llm_batch_info_v16_t) == 48U,
+                  "sph_llm_batch_info_v16_t must be 48 bytes");
+
+/* Additive `v16` per-slot Top-K logits output (`520 B`, 0 padding) */
+typedef struct sph_llm_batch_topk_v16 {
+    uint32_t count;                              /* offset   0: valid entries in [0..64] */
+    uint32_t reserved0;                          /* offset   4: 0U */
+    uint32_t ids[SPH_LLM_BATCH_V16_MAX_TOPK];    /* offset   8..263 */
+    float    logits[SPH_LLM_BATCH_V16_MAX_TOPK]; /* offset 264..519 */
+} sph_llm_batch_topk_v16_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_topk_v16_t, count) == 0U,
+                  "sph_llm_batch_topk_v16_t.count must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_topk_v16_t, ids) == 8U,
+                  "sph_llm_batch_topk_v16_t.ids must be at offset 8");
+SPH_STATIC_ASSERT(offsetof(sph_llm_batch_topk_v16_t, logits) == 264U,
+                  "sph_llm_batch_topk_v16_t.logits must be at offset 264");
+SPH_STATIC_ASSERT(sizeof(sph_llm_batch_topk_v16_t) == 520U,
+                  "sph_llm_batch_topk_v16_t must be 520 bytes");
+
+void sph_llm_batch_config_v16_init(sph_llm_batch_config_v16_t* cfg);
+void sph_llm_batch_info_v16_init(sph_llm_batch_info_v16_t* info);
+
+sph_status_t sph_runtime_llm_batch_pool_create_v16(
+    const sph_runtime_model_t*        model,
+    const sph_llm_batch_config_v16_t* cfg,
+    sph_llm_batch_pool_t**            out_pool,
+    sph_llm_batch_info_v16_t*         out_info,
+    sph_error_t*                      out_err);
+
+void sph_runtime_llm_batch_pool_destroy_v16(sph_llm_batch_pool_t* pool);
+
+sph_status_t sph_runtime_llm_batch_prefill_slot_v16(
+    sph_llm_batch_pool_t*     pool,
+    uint32_t                  slot_id,
+    const uint32_t*           prompt_ids,
+    uint32_t                  num_tokens,
+    uint32_t                  topk,
+    sph_llm_batch_topk_v16_t* out_topk,
+    float*                    out_last_hidden,
+    uint32_t                  hidden_cap,
+    sph_error_t*              out_err);
+
+sph_status_t sph_runtime_llm_batch_decode_step_v16(
+    sph_llm_batch_pool_t*     pool,
+    uint32_t                  b_act,
+    const uint32_t*           slot_ids,
+    const uint32_t*           input_tokens,
+    const float*              presence_penalties,
+    const float*              repeat_penalties,
+    const uint32_t*           slot_shadow_lo,
+    const uint32_t*           slot_shadow_hi,
+    const uint32_t*           slot_reset_pen,
+    uint32_t                  topk,
+    sph_llm_batch_topk_v16_t* out_topk,
+    float*                    out_last_hidden_flat,
+    uint64_t                  hidden_flat_cap,
+    sph_error_t*              out_err);
+
+/* ========================================================================== */
+/* Additive Cohere 10-ms Alignment & Forced Aligner C11 ABI (`v16-align`)     */
+/* ========================================================================== */
+
+#define SPH_ASR_ALIGN_V16_ABI_VERSION 1U
+#define SPH_V16_ALIGN_OPT_NONE        0U
+#define SPH_V16_ALIGN_OPT_VALID_MASK  0U
+
+typedef struct sph_asr_aligned_word_v16 {
+    float    start_s;          /* offset  0: 10-ms boundary-head refined start (seconds) */
+    float    end_s;            /* offset  4: 10-ms boundary-head refined end (seconds) */
+    float    ctc_start_s;      /* offset  8: 80-ms CTC anchor start (seconds) */
+    float    ctc_end_s;        /* offset 12: 80-ms CTC anchor end (seconds) */
+    float    ctc_mean_logprob; /* offset 16: mean log P(label_t | audio) across aligned CTC frames */
+    float    ctc_blank_delta;  /* offset 20: mean [log P(label_t) - log P(blank)] (scale-free) */
+    uint32_t matched;          /* offset 24: 1U if aligned to >=1 CTC frame, else 0U */
+    uint32_t reserved0;        /* offset 28: 0U */
+} sph_asr_aligned_word_v16_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_asr_aligned_word_v16_t, start_s) == 0U,
+                  "sph_asr_aligned_word_v16_t.start_s must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_asr_aligned_word_v16_t, ctc_blank_delta) == 20U,
+                  "sph_asr_aligned_word_v16_t.ctc_blank_delta must be at offset 20");
+SPH_STATIC_ASSERT(sizeof(sph_asr_aligned_word_v16_t) == 32U,
+                  "sph_asr_aligned_word_v16_t must be 32 bytes");
+
+typedef struct sph_asr_align_info_v16 {
+    uint32_t struct_size;       /* offset  0: == 32U */
+    uint32_t version;           /* offset  4: == 1U */
+    uint32_t has_align_heads;   /* offset  8: 1U if alignment heads are loaded */
+    uint32_t ctc_layer;         /* offset 12: encoder layer index tapped for CTC head */
+    uint32_t bnd_layer;         /* offset 16: encoder layer index tapped for 10-ms boundary head */
+    uint32_t vocab_size;        /* offset 20: alignment CTC vocab size (incl. blank) */
+    uint32_t blank_id;          /* offset 24: alignment CTC blank token ID */
+    uint32_t cached_clip_count; /* offset 28: clips currently cached from last transcribe/batch */
+} sph_asr_align_info_v16_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_asr_align_info_v16_t, struct_size) == 0U,
+                  "sph_asr_align_info_v16_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_asr_align_info_v16_t, cached_clip_count) == 28U,
+                  "sph_asr_align_info_v16_t.cached_clip_count must be at offset 28");
+SPH_STATIC_ASSERT(sizeof(sph_asr_align_info_v16_t) == 32U,
+                  "sph_asr_align_info_v16_t must be 32 bytes");
+
+void sph_asr_align_info_v16_init(sph_asr_align_info_v16_t* info);
+
+sph_status_t sph_runtime_asr_get_align_info_v16(
+    const sph_runtime_session_t* session,
+    sph_asr_align_info_v16_t*    out_info);
+
+/*
+ * Standalone forced alignment over raw 16 kHz mono PCM.
+ * Runs the ASR encoder ONLY through `bnd_layer` (skipping upper encoder layers & decoder),
+ * executes CTC + 10-ms BoundaryHead on GPU, and runs exact Viterbi + Boundary DP in C++.
+ */
+sph_status_t sph_runtime_asr_align_words_v16(
+    sph_runtime_session_t*      session,
+    const float*                pcm_16khz,
+    uint64_t                    num_samples,
+    const uint32_t*             label_ids_flat,
+    uint32_t                    num_labels,
+    const uint32_t*             word_label_lens,
+    uint32_t                    num_words,
+    uint32_t                    flags,
+    sph_asr_aligned_word_v16_t* out_words,
+    uint32_t                    out_words_cap,
+    sph_error_t*                out_err);
+
+/*
+ * Zero-reencode alignment on encoder taps cached during the most recent
+ * `sph_runtime_asr_transcribe_v14` (`clip_idx == 0`) or `transcribe_batch_v14` call.
+ */
+sph_status_t sph_runtime_asr_align_cached_v16(
+    sph_runtime_session_t*      session,
+    uint32_t                    clip_idx,
+    const uint32_t*             label_ids_flat,
+    uint32_t                    num_labels,
+    const uint32_t*             word_label_lens,
+    uint32_t                    num_words,
+    uint32_t                    flags,
+    sph_asr_aligned_word_v16_t* out_words,
+    uint32_t                    out_words_cap,
+    sph_error_t*                out_err);
+
+/* ========================================================================== */
+/* Phase P7 (`v1.7` / `D-28`): Hybrid Observer Loop Guard v2.5 & Batch Damp   */
+/*                                                                            */
+/* Strictly additive fixed-width C11 ABI (`uint32_t`, `float`, pointers;      */
+/* zero `size_t`, `enum`, `bool`, `long`, or hidden padding under `-Wpadded`).*/
+/* Frozen `v1.0.1..v1.6` structs and functions above remain untouched.        */
+/* ========================================================================== */
+
+#define SPH_LOOP_GUARD_V17_ABI_VERSION    1U
+#define SPH_LOOP_GUARD_V17_MAX_CYCLE_TOKS 32U
+
+typedef struct sph_loop_guard_escalation_v17 {
+    uint32_t struct_size;         /* offset  0: sizeof(sph_loop_guard_escalation_v17_t) == 184U */
+    uint32_t version;             /* offset  4: SPH_LOOP_GUARD_V17_ABI_VERSION (1U) */
+    uint32_t escalation_level;    /* offset  8: 0..3 */
+    uint32_t consec_triggers;     /* offset 12: sustained trigger streak */
+    uint32_t cycle_tok_count;     /* offset 16: unique cycle tokens in [0..32] */
+    uint32_t damp_gdn_pulse;      /* offset 20: 1U iff GDN damping pulse fires on this step */
+    uint32_t force_think_close;   /* offset 24: 1U iff terminal </think> forced in REASONING */
+    uint32_t active_shadow_valid; /* offset 28: 1U iff sticky shadow band active */
+    uint32_t sticky_shadow_lo;    /* offset 32: sacred_floor <= sticky_shadow_lo */
+    uint32_t sticky_shadow_hi;    /* offset 36: sticky_shadow_lo <= sticky_shadow_hi <= pos */
+    float    cycle_logit_penalty; /* offset 40: >= 0.0f subtracted from cycle_tok_ids */
+    float    think_close_boost;   /* offset 44: >= 0.0f added to think_close_token_id */
+    float    gdn_damp_factor;     /* offset 48: 1.0f normally, 0.5f iff damp_gdn_pulse == 1U */
+    uint32_t reserved0;           /* offset 52: 0U */
+    uint32_t cycle_tok_ids[SPH_LOOP_GUARD_V17_MAX_CYCLE_TOKS]; /* offset 56..183 */
+} sph_loop_guard_escalation_v17_t;
+
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, struct_size) == 0U,
+                  "sph_loop_guard_escalation_v17_t.struct_size must be at offset 0");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, version) == 4U,
+                  "sph_loop_guard_escalation_v17_t.version must be at offset 4");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, cycle_logit_penalty) == 40U,
+                  "sph_loop_guard_escalation_v17_t.cycle_logit_penalty must be at offset 40");
+SPH_STATIC_ASSERT(offsetof(sph_loop_guard_escalation_v17_t, cycle_tok_ids) == 56U,
+                  "sph_loop_guard_escalation_v17_t.cycle_tok_ids must be at offset 56");
+SPH_STATIC_ASSERT(sizeof(sph_loop_guard_escalation_v17_t) == 184U,
+                  "sph_loop_guard_escalation_v17_t must be 184 bytes");
+
+void sph_loop_guard_escalation_v17_init(sph_loop_guard_escalation_v17_t* out);
+
+sph_status_t sph_loop_guard_get_escalation_v17(
+    const sph_loop_guard_t*          guard,
+    sph_loop_guard_escalation_v17_t* out_esc,
+    sph_error_t*                     out_err);
+
+sph_status_t sph_runtime_llm_batch_damp_gdn_v17(
+    sph_llm_batch_pool_t* pool,
+    uint32_t              slot_id,
+    float                 damp_factor,
+    sph_error_t*          out_err);
 
 #ifdef __cplusplus
 } /* extern "C" */
